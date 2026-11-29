@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Laptop
+import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Restaurant
@@ -31,10 +33,13 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,9 +50,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.saku.v2.data.model.Account
 import com.saku.v2.data.model.AccountType
 import com.saku.v2.data.model.Category
+import com.saku.v2.data.model.SYSTEM_CAT_SAVINGS_DEPOSIT
 import com.saku.v2.data.model.SavingsGoal
 import com.saku.v2.data.model.Transaction
 import com.saku.v2.data.model.TransactionType
@@ -82,6 +89,10 @@ fun sakuIconForKey(key: String): ImageVector = when (key.lowercase(Locale.ROOT))
     "laptop" -> Icons.Rounded.Laptop
     "school" -> Icons.Rounded.School
     "car" -> Icons.Rounded.DirectionsCar
+    "coffee" -> Icons.Rounded.LocalCafe
+    "work" -> Icons.Rounded.Work
+    "tag" -> Icons.Rounded.LocalOffer
+    "vault" -> Icons.Rounded.Savings
     else -> Icons.Rounded.Category
 }
 
@@ -101,28 +112,44 @@ fun SakuTintedIconBadge(
     tint: Color,
     containerColor: Color,
     size: Dp = 40.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    filled: Boolean = true
 ) {
     val colors = SakuTheme.colors
-    @Suppress("UNUSED_VARIABLE")
-    val unusedContainer = containerColor
-    val solidBg = liftAccentForTheme(tint, colors.isDark).copy(alpha = 1f)
-    val shape = RoundedCornerShape(size * 0.30f)
+    val bgColor = if (filled) tint.copy(alpha = 1f) else containerColor
+    val iconTint = if (filled) Color.White else liftAccentForTheme(tint, colors.isDark)
+    val shape = remember(size) { RoundedCornerShape(size * 0.30f) }
+    val borderModifier = if (filled && colors.isDark) {
+        Modifier.border(0.6.dp, Color.White.copy(alpha = 0.10f), shape)
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(solidBg),
+            .background(bgColor)
+            .then(borderModifier),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = sakuIconForKey(iconKey),
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.52f)
-        )
+        if (iconKey.startsWith("emoji:")) {
+            Text(
+                text = iconKey.removePrefix("emoji:"),
+                fontSize = (size.value * 0.48f).sp,
+                textAlign = TextAlign.Center
+            )
+        } else {
+            Icon(
+                imageVector = sakuIconForKey(iconKey),
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(size * 0.52f)
+            )
+        }
     }
 }
+
+private val EmptyStateBadgeShape = RoundedCornerShape(18.dp)
 
 @Composable
 fun SakuEmptyState(
@@ -132,7 +159,7 @@ fun SakuEmptyState(
     modifier: Modifier = Modifier
 ) {
     val colors = SakuTheme.colors
-    val badgeShape = RoundedCornerShape(18.dp)
+    val badgeShape = EmptyStateBadgeShape
 
     Column(
         modifier = modifier
@@ -233,9 +260,9 @@ internal fun accountTypeLabel(type: AccountType): String = when (type) {
 }
 
 internal fun transactionTypeLabel(type: TransactionType): String = when (type) {
-    TransactionType.EXPENSE -> "Keluar"
-    TransactionType.INCOME -> "Masuk"
-    TransactionType.TRANSFER -> "Transfer"
+    TransactionType.EXPENSE -> "Pengeluaran"
+    TransactionType.INCOME -> "Pemasukan"
+    TransactionType.TRANSFER -> "Pindah Saldo"
 }
 
 internal fun findBestMatchingAccount(
@@ -255,6 +282,7 @@ internal fun findBestMatchingAccount(
     return active.firstOrNull { it.type == AccountType.EWALLET } ?: active.first()
 }
 
+@Immutable
 internal data class TxDisplayMeta(
     val title: String,
     val subtitle: String,
@@ -300,7 +328,7 @@ internal fun resolveTxDisplayMeta(
             val tint = category?.let { Color(it.colorHex) } ?: colors.income
             TxDisplayMeta(
                 title = tx.note.ifBlank { catName },
-                subtitle = "$sourceName • $catName",
+                subtitle = "$catName • $sourceName",
                 iconKey = category?.iconKey ?: "trending_up",
                 tint = tint,
                 containerColor = colors.incomeContainer,
@@ -312,13 +340,14 @@ internal fun resolveTxDisplayMeta(
         TransactionType.EXPENSE -> {
             val catName = category?.name ?: "Pengeluaran"
             val tint = category?.let { Color(it.colorHex) } ?: colors.expense
+            val isSavingsDeposit = tx.categoryId == SYSTEM_CAT_SAVINGS_DEPOSIT || tx.savingsGoalId != null
             TxDisplayMeta(
                 title = tx.note.ifBlank { catName },
-                subtitle = "$sourceName • $catName",
+                subtitle = "$catName • $sourceName",
                 iconKey = category?.iconKey ?: "category",
                 tint = tint,
                 containerColor = colors.expenseContainer,
-                amountColor = colors.expense,
+                amountColor = if (isSavingsDeposit) colors.transfer else colors.expense,
                 amountPrefix = "-",
                 linkedGoalName = linkedGoal?.name
             )

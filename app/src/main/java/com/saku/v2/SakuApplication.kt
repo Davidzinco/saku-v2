@@ -1,13 +1,16 @@
 package com.saku.v2
 
 import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.request.crossfade
 import com.saku.v2.data.BackupManagerContract
 import com.saku.v2.data.DriveSyncContract
 import com.saku.v2.data.MediaManagerContract
-import com.saku.v2.data.NoOpBackupManager
-import com.saku.v2.data.NoOpDriveSync
-import com.saku.v2.data.NoOpMediaManager
-import com.saku.v2.data.NoOpWidgetUpdater
 import com.saku.v2.data.WidgetUpdaterContract
 import com.saku.v2.data.backup.ZipBackupManager
 import com.saku.v2.data.media.WebpImageManager
@@ -24,26 +27,67 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-class SakuApplication : Application() {
+class SakuApplication : Application(), SingletonImageLoader.Factory {
 
     companion object {
         private const val AUTO_SYNC_DEBOUNCE_MS = 10_000L
+        private const val COIL_DISK_CACHE_BYTES = 24L * 1024L * 1024L
+    }
+
+    private val webpImageManagerLazy by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        WebpImageManager(applicationContext)
+    }
+
+    private val zipBackupManagerLazy by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ZipBackupManager(applicationContext, mediaDir = webpImageManagerLazy.mediaDir)
+    }
+
+    private val driveSyncManagerLazy by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DriveSyncManager(applicationContext)
+    }
+
+    private val widgetUpdaterLazy by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SakuWidgetUpdater(applicationContext)
     }
 
     @Volatile
-    var mediaManager: MediaManagerContract = NoOpMediaManager
+    private var mediaManagerOverride: MediaManagerContract? = null
+
+    var mediaManager: MediaManagerContract
+        get() = mediaManagerOverride ?: webpImageManagerLazy
+        set(value) {
+            mediaManagerOverride = value
+        }
 
     @Volatile
-    var backupManager: BackupManagerContract = NoOpBackupManager
+    private var backupManagerOverride: BackupManagerContract? = null
+
+    var backupManager: BackupManagerContract
+        get() = backupManagerOverride ?: zipBackupManagerLazy
+        set(value) {
+            backupManagerOverride = value
+        }
 
     @Volatile
-    var driveSync: DriveSyncContract = NoOpDriveSync
+    private var driveSyncOverride: DriveSyncContract? = null
+
+    var driveSync: DriveSyncContract
+        get() = driveSyncOverride ?: driveSyncManagerLazy
+        set(value) {
+            driveSyncOverride = value
+        }
 
     @Volatile
-    var widgetUpdater: WidgetUpdaterContract = NoOpWidgetUpdater
+    private var widgetUpdaterOverride: WidgetUpdaterContract? = null
 
-    lateinit var driveSyncManager: DriveSyncManager
-        private set
+    var widgetUpdater: WidgetUpdaterContract
+        get() = widgetUpdaterOverride ?: widgetUpdaterLazy
+        set(value) {
+            widgetUpdaterOverride = value
+        }
+
+    val driveSyncManager: DriveSyncManager
+        get() = driveSyncManagerLazy
 
     lateinit var store: SakuStore
         private set
@@ -59,26 +103,36 @@ class SakuApplication : Application() {
         super.onCreate()
         val ctx = applicationContext
 
-        val webpImageManager = WebpImageManager(ctx)
-        val zipBackupManager = ZipBackupManager(ctx, mediaDir = webpImageManager.mediaDir)
-        val syncManager = DriveSyncManager(ctx)
-        val sakuWidgetUpdater = SakuWidgetUpdater(ctx)
-
-        mediaManager = webpImageManager
-        backupManager = zipBackupManager
-        driveSyncManager = syncManager
-        driveSync = syncManager
-        widgetUpdater = sakuWidgetUpdater
-
-        QuickLogNotificationHelper.ensureChannel(ctx)
+        appScope.launch {
+            QuickLogNotificationHelper.ensureChannel(ctx)
+        }
 
         store = SakuStore(
             context = ctx,
             onStatePersisted = { state ->
-                widgetUpdater.updateAllWidgets(state)
+                appScope.launch {
+                    widgetUpdater.updateAllWidgets(state)
+                }
                 scheduleAutoSyncIfNeeded(state)
             }
         )
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        return ImageLoader.Builder(context)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.15)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "coil_cache"))
+                    .maxSizeBytes(COIL_DISK_CACHE_BYTES)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
     }
 
     private fun scheduleAutoSyncIfNeeded(state: SakuAppState) {

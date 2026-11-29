@@ -1,5 +1,6 @@
 package com.saku.v2.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.ZoneId
@@ -15,6 +16,7 @@ val DEFAULT_EWALLET_PACKAGES: Set<String> = setOf(
     "com.linkaja.android"
 )
 
+@Immutable
 @Serializable
 data class SakuAppState(
     val schemaVersion: Int = 1,
@@ -35,6 +37,7 @@ enum class AccountType {
     CUSTOM
 }
 
+@Immutable
 @Serializable
 data class Account(
     val id: String,
@@ -53,6 +56,7 @@ enum class TransactionType {
     TRANSFER
 }
 
+@Immutable
 @Serializable
 data class Category(
     val id: String,
@@ -64,6 +68,7 @@ data class Category(
     val isSystem: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class Transaction(
     val id: String,
@@ -78,6 +83,7 @@ data class Transaction(
     val receiptFileName: String? = null
 )
 
+@Immutable
 @Serializable
 data class SavingsGoal(
     val id: String,
@@ -97,15 +103,18 @@ enum class ThemeMode {
     SYSTEM
 }
 
+@Immutable
 @Serializable
 data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentColorHex: Long = 0xFF2563EBL,
     val privacyBlur: Boolean = false,
     val monthlyBudget: Long = 5_000_000L,
     val eWalletListenerEnabled: Boolean = false,
     val enabledEWalletPackages: Set<String> = DEFAULT_EWALLET_PACKAGES
 )
 
+@Immutable
 @Serializable
 data class DriveSyncMeta(
     val connectedEmail: String? = null,
@@ -135,7 +144,7 @@ object SakuSeedData {
                 type = AccountType.CASH,
                 initialBalance = 450_000L,
                 iconKey = "wallet",
-                colorHex = 0xFF5C6B5E
+                colorHex = 0xFF16A34A
             ),
             Account(
                 id = "acc_gopay",
@@ -143,7 +152,7 @@ object SakuSeedData {
                 type = AccountType.EWALLET,
                 initialBalance = 680_000L,
                 iconKey = "ewallet",
-                colorHex = 0xFF2A6B57
+                colorHex = 0xFF0D9488
             ),
             Account(
                 id = "acc_ovo",
@@ -151,7 +160,7 @@ object SakuSeedData {
                 type = AccountType.EWALLET,
                 initialBalance = 320_000L,
                 iconKey = "ewallet",
-                colorHex = 0xFF544B73
+                colorHex = 0xFF7C3AED
             ),
             Account(
                 id = "acc_dana",
@@ -159,7 +168,7 @@ object SakuSeedData {
                 type = AccountType.EWALLET,
                 initialBalance = 510_000L,
                 iconKey = "ewallet",
-                colorHex = 0xFF3D5473
+                colorHex = 0xFF2563EB
             ),
             Account(
                 id = "acc_bca",
@@ -167,7 +176,7 @@ object SakuSeedData {
                 type = AccountType.BANK,
                 initialBalance = 4_850_000L,
                 iconKey = "bank",
-                colorHex = 0xFF1E4D45
+                colorHex = 0xFF2563EB
             )
         )
 
@@ -176,16 +185,16 @@ object SakuSeedData {
                 id = "cat_food",
                 name = "Makan & Minum",
                 type = TransactionType.EXPENSE,
-                iconKey = "restaurant",
-                colorHex = 0xFFB8563F,
+                iconKey = "coffee",
+                colorHex = 0xFFEA580C,
                 monthlyLimit = 1_800_000L
             ),
             Category(
                 id = "cat_transport",
                 name = "Transportasi",
                 type = TransactionType.EXPENSE,
-                iconKey = "commute",
-                colorHex = 0xFF3D5473,
+                iconKey = "car",
+                colorHex = 0xFF2563EB,
                 monthlyLimit = 750_000L
             ),
             Category(
@@ -193,7 +202,7 @@ object SakuSeedData {
                 name = "Belanja",
                 type = TransactionType.EXPENSE,
                 iconKey = "shopping_bag",
-                colorHex = 0xFFA87633,
+                colorHex = 0xFF7C3AED,
                 monthlyLimit = 1_000_000L
             ),
             Category(
@@ -201,7 +210,7 @@ object SakuSeedData {
                 name = "Tagihan",
                 type = TransactionType.EXPENSE,
                 iconKey = "receipt_long",
-                colorHex = 0xFF6B5B4D,
+                colorHex = 0xFFD97706,
                 monthlyLimit = 1_200_000L
             ),
             Category(
@@ -209,7 +218,7 @@ object SakuSeedData {
                 name = "Hiburan",
                 type = TransactionType.EXPENSE,
                 iconKey = "movie",
-                colorHex = 0xFF544B73,
+                colorHex = 0xFF6366F1,
                 monthlyLimit = 500_000L
             ),
             Category(
@@ -217,7 +226,7 @@ object SakuSeedData {
                 name = "Kesehatan",
                 type = TransactionType.EXPENSE,
                 iconKey = "favorite",
-                colorHex = 0xFF2A6B57,
+                colorHex = 0xFFE11D48,
                 monthlyLimit = 500_000L
             ),
             Category(
@@ -225,35 +234,35 @@ object SakuSeedData {
                 name = "Lainnya",
                 type = TransactionType.EXPENSE,
                 iconKey = "category",
-                colorHex = 0xFF5A5F66
+                colorHex = 0xFF6B7280
             ),
             Category(
                 id = "cat_salary",
                 name = "Gaji",
                 type = TransactionType.INCOME,
-                iconKey = "payments",
-                colorHex = 0xFF1E4D45
+                iconKey = "work",
+                colorHex = 0xFF16A34A
             ),
             Category(
                 id = "cat_bonus",
                 name = "Bonus",
                 type = TransactionType.INCOME,
                 iconKey = "card_giftcard",
-                colorHex = 0xFF2A6B57
+                colorHex = 0xFF0D9488
             ),
             Category(
                 id = "cat_other_income",
                 name = "Lainnya",
                 type = TransactionType.INCOME,
                 iconKey = "trending_up",
-                colorHex = 0xFF4A6B65
+                colorHex = 0xFF16A34A
             ),
             Category(
                 id = SYSTEM_CAT_SAVINGS_DEPOSIT,
                 name = "Setor Tabungan",
                 type = TransactionType.EXPENSE,
                 iconKey = "savings",
-                colorHex = 0xFF2A6B57,
+                colorHex = 0xFF0D9488,
                 isSystem = true
             ),
             Category(
@@ -261,7 +270,7 @@ object SakuSeedData {
                 name = "Tarik Tabungan",
                 type = TransactionType.INCOME,
                 iconKey = "savings",
-                colorHex = 0xFF3D5473,
+                colorHex = 0xFF2563EB,
                 isSystem = true
             )
         )
@@ -273,7 +282,7 @@ object SakuSeedData {
                 targetAmount = 20_000_000L,
                 coverFileName = null,
                 deadlineEpochMs = nowEpochMs + (180L * DAY_MS),
-                colorHex = 0xFF1E4D45,
+                colorHex = 0xFF0D9488,
                 iconKey = "shield",
                 createdAtEpochMs = nowEpochMs - (45L * DAY_MS)
             ),
@@ -283,7 +292,7 @@ object SakuSeedData {
                 targetAmount = 15_000_000L,
                 coverFileName = null,
                 deadlineEpochMs = nowEpochMs + (270L * DAY_MS),
-                colorHex = 0xFF3D5473,
+                colorHex = 0xFF2563EB,
                 iconKey = "flight",
                 createdAtEpochMs = nowEpochMs - (20L * DAY_MS)
             )

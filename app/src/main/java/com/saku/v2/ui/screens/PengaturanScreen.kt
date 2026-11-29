@@ -17,25 +17,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,15 +51,31 @@ import androidx.compose.ui.unit.dp
 import com.saku.v2.data.model.SakuAppState
 import com.saku.v2.data.model.SakuStateCalculator
 import com.saku.v2.data.model.ThemeMode
+import com.saku.v2.ui.components.IndonesianLocale
 import com.saku.v2.ui.liquidglass.LiquidGlassButton
 import com.saku.v2.ui.liquidglass.LiquidGlassCard
 import com.saku.v2.ui.liquidglass.LiquidGlassToggle
+import com.saku.v2.ui.theme.SakuAccentPalette
 import com.saku.v2.ui.theme.SakuTheme
 import com.saku.v2.ui.theme.tabularNums
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
+
+private val SyncTimestampFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM, HH:mm", IndonesianLocale)
+
+private val ThemeModeOptions: List<Pair<ThemeMode, String>> = listOf(
+    ThemeMode.LIGHT to "Terang",
+    ThemeMode.DARK to "Gelap",
+    ThemeMode.SYSTEM to "Sistem"
+)
+
+private val TileSlate = Color(0xFF475569)
+private val TileCobalt = Color(0xFF2563EB)
+private val TilePurple = Color(0xFF7C3AED)
+private val TileAmber = Color(0xFFD97706)
+private val TileTeal = Color(0xFF0D9488)
 
 @Composable
 fun PengaturanScreen(
@@ -82,31 +93,45 @@ fun PengaturanScreen(
     onExportZip: () -> Unit,
     onImportZip: () -> Unit,
     onConnectOrUploadDrive: () -> Unit,
-    onDownloadDrive: () -> Unit,
-    onDisconnectDrive: () -> Unit,
+    onDownloadDrive: () -> Unit = {},
+    onDisconnectDrive: () -> Unit = {},
     onOpenDriveGuide: () -> Unit,
+    onToggleEWalletEnabled: (Boolean) -> Unit = {},
+    onSelectAccentColor: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedDownload = onDownloadDrive
+    @Suppress("UNUSED_VARIABLE")
+    val unusedDisconnect = onDisconnectDrive
+
     val colors = SakuTheme.colors
     val prefs = state.preferences
     val driveMeta = state.driveSyncMeta
-    val activeAccountCount = remember(state.accounts) { state.accounts.count { !it.isArchived } }
-    val customCategoryCount = remember(state.categories) { state.categories.count { !it.isSystem } }
+
+    val activeAccounts = remember(state.accounts) { state.accounts.filter { !it.isArchived } }
+    val activeAccountCount = activeAccounts.size
+    val activeAccountNamesPreview = remember(activeAccounts) {
+        activeAccounts.take(3).joinToString(", ") { it.name }
+    }
+    val nonSystemCategoryCount = remember(state.categories) {
+        state.categories.count { !it.isSystem }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item(key = "status_spacer") {
+        item(key = "status_spacer", contentType = "status_spacer") {
             Spacer(modifier = Modifier.statusBarsPadding())
         }
 
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Pengaturan",
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
                     color = colors.textPrimary
                 )
                 Text(
@@ -118,13 +143,13 @@ fun PengaturanScreen(
         }
 
         // Section 1: Tampilan & Privasi
-        item(key = "appearance_privacy") {
+        item(key = "appearance_privacy", contentType = "appearance_privacy") {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 SectionEyebrow(title = "TAMPILAN & PRIVASI")
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "Tema Mineral",
+                    text = "Tema Tampilan",
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.textPrimary
                 )
@@ -134,6 +159,52 @@ fun PengaturanScreen(
                     selectedMode = prefs.themeMode,
                     onSelectMode = onSelectThemeMode
                 )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Palet Warna (6 Swatches)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Palet Warna",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SakuAccentPalette.forEach { colorHex ->
+                            val isSelected = prefs.accentColorHex == colorHex
+                            val swatchColor = Color(colorHex)
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier
+                                                .border(2.dp, swatchColor, CircleShape)
+                                                .padding(3.dp)
+                                        } else {
+                                            Modifier.padding(1.dp)
+                                        }
+                                    )
+                                    .clickable { onSelectAccentColor(colorHex) }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.8.dp)
@@ -152,10 +223,9 @@ fun PengaturanScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SettingsIconTile(
+                        SettingsSolidIconTile(
                             icon = Icons.Rounded.VisibilityOff,
-                            tint = colors.primary,
-                            containerColor = colors.primaryContainer
+                            backgroundColor = TileSlate
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
@@ -164,9 +234,11 @@ fun PengaturanScreen(
                                 color = colors.textPrimary
                             )
                             Text(
-                                text = "Samarkan nominal saldo di Beranda, Tabungan & Widget",
+                                text = "Samarkan nominal saldo di beranda",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -182,17 +254,20 @@ fun PengaturanScreen(
         }
 
         // Section 2: Keuangan
-        item(key = "finance_settings") {
+        item(key = "finance_settings", contentType = "finance_settings") {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 SectionEyebrow(title = "KEUANGAN")
                 Spacer(modifier = Modifier.height(8.dp))
 
                 SettingsNavigationRow(
                     icon = Icons.Rounded.AccountBalanceWallet,
-                    tint = colors.primary,
-                    containerColor = colors.primaryContainer,
-                    title = "Kelola Sumber Dana / Akun",
-                    subtitle = "$activeAccountCount akun aktif",
+                    tileColor = TileCobalt,
+                    title = "Dompet & Sumber Dana",
+                    subtitle = if (activeAccountNamesPreview.isNotEmpty()) {
+                        "$activeAccountCount akun aktif \u2022 $activeAccountNamesPreview"
+                    } else {
+                        "$activeAccountCount akun aktif"
+                    },
                     onClick = onOpenAccountsManagement
                 )
 
@@ -203,11 +278,10 @@ fun PengaturanScreen(
                 )
 
                 SettingsNavigationRow(
-                    icon = Icons.Rounded.Category,
-                    tint = colors.transfer,
-                    containerColor = colors.transferContainer,
+                    icon = Icons.Rounded.LocalOffer,
+                    tileColor = TilePurple,
                     title = "Kelola Kategori",
-                    subtitle = "$customCategoryCount kategori tersedia",
+                    subtitle = "$nonSystemCategoryCount kategori pengeluaran & masuk",
                     onClick = onOpenCategoriesManagement
                 )
 
@@ -219,35 +293,31 @@ fun PengaturanScreen(
 
                 SettingsNavigationRow(
                     icon = Icons.Rounded.PieChart,
-                    tint = colors.warning,
-                    containerColor = colors.warningContainer,
+                    tileColor = TileAmber,
                     title = "Budget Bulanan",
-                    subtitle = SakuStateCalculator.formatRupiah(
-                        amount = prefs.monthlyBudget,
-                        masked = prefs.privacyBlur
-                    ),
+                    subtitle = "${
+                        SakuStateCalculator.formatRupiah(
+                            amount = prefs.monthlyBudget,
+                            masked = prefs.privacyBlur
+                        )
+                    } / bulan",
                     onClick = onOpenBudgetSettings
                 )
             }
         }
 
-        // Section 3: Deteksi Notifikasi E-Wallet
-        item(key = "ewallet_quicklog") {
+        // Section 3: Notifikasi E-Wallet
+        item(key = "ewallet_quicklog", contentType = "ewallet_quicklog") {
             val isFullyActive = isNotificationListenerEnabled && prefs.eWalletListenerEnabled
             val statusLabel = when {
                 isFullyActive -> "Aktif"
-                isNotificationListenerEnabled -> "Siap • Nonaktif"
-                else -> "Perlu Izin"
+                !isNotificationListenerEnabled -> "Perlu Izin"
+                else -> "Nonaktif"
             }
             val statusTint = when {
                 isFullyActive -> colors.income
-                isNotificationListenerEnabled -> colors.transfer
-                else -> colors.warning
-            }
-            val statusContainer = when {
-                isFullyActive -> colors.incomeContainer
-                isNotificationListenerEnabled -> colors.transferContainer
-                else -> colors.warningContainer
+                !isNotificationListenerEnabled -> colors.warning
+                else -> colors.textSecondary
             }
 
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -256,43 +326,93 @@ fun PengaturanScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionEyebrow(title = "DETEKSI NOTIFIKASI E-WALLET")
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(statusContainer)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = statusTint,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    SectionEyebrow(title = "NOTIFIKASI E-WALLET")
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = statusTint
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SettingsIconTile(
-                        icon = if (isFullyActive) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
-                        tint = statusTint,
-                        containerColor = statusContainer
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "Quick-Log Transaksi E-Wallet & Bank",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SettingsSolidIconTile(
+                            icon = if (isFullyActive) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                            backgroundColor = TileTeal
                         )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Quick-Log E-Wallet & Bank",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${prefs.enabledEWalletPackages.size} aplikasi dipantau otomatis",
+                                style = MaterialTheme.typography.bodySmall.tabularNums,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    LiquidGlassToggle(
+                        checked = prefs.eWalletListenerEnabled,
+                        onCheckedChange = onToggleEWalletEnabled
+                    )
+                }
+
+                if (!isNotificationListenerEnabled) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.warningContainer)
+                            .border(0.75.dp, colors.warning.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenNotificationAccessSettings)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = colors.warning,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Izin akses notifikasi belum aktif",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Membaca notifikasi pembayaran untuk mengisi pratinjau Quick-Log tanpa menyimpan otomatis. ${prefs.enabledEWalletPackages.size} aplikasi dipantau.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
+                            text = "Beri Izin",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.warning
                         )
                     }
                 }
@@ -310,66 +430,41 @@ fun PengaturanScreen(
                             .weight(1f)
                             .height(44.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
                         Text(
                             text = "Atur E-Wallet",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = colors.textPrimary,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
                     LiquidGlassButton(
-                        onClick = onOpenNotificationAccessSettings,
-                        isPrimary = !isNotificationListenerEnabled,
+                        onClick = onTriggerDemoQuickLog,
+                        isPrimary = false,
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
                     ) {
                         Text(
-                            text = if (isNotificationListenerEnabled) "Izin Sistem" else "Beri Izin",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (!isNotificationListenerEnabled) colors.onPrimary else colors.textPrimary,
+                            text = "Uji Simulasi",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textPrimary,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LiquidGlassButton(
-                    onClick = onTriggerDemoQuickLog,
-                    isPrimary = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Uji Simulasi Quick-Log",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
 
         // Section 4: Backup & Google Drive Sync
-        item(key = "backup_and_drive") {
+        item(key = "backup_and_drive", contentType = "backup_and_drive") {
+            val connectedEmail = driveMeta.connectedEmail
+            val isDriveConnected = !connectedEmail.isNullOrBlank()
+
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -383,55 +478,175 @@ fun PengaturanScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
                                 color = colors.primary
                             )
                             Text(
-                                text = "Memproses...",
+                                text = "Sinkron...",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.primary
                             )
+                        }
+                    } else {
+                        Text(
+                            text = if (isDriveConnected) "Tersinkron" else "Drive",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isDriveConnected) colors.income else colors.textSecondary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (isDriveConnected) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.secondarySurface)
+                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpenDriveGuide)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SettingsSolidIconTile(
+                            icon = Icons.Rounded.CloudQueue,
+                            backgroundColor = TileCobalt
+                        )
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = connectedEmail,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = driveMeta.lastSyncedEpochMs?.let {
+                                    "Terakhir sinkron: ${formatSyncTimestamp(it)}"
+                                } ?: "Terhubung \u2022 Ketuk untuk kelola",
+                                style = MaterialTheme.typography.bodySmall.tabularNums,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        LiquidGlassButton(
+                            onClick = onConnectOrUploadDrive,
+                            isPrimary = true,
+                            enabled = !syncInProgress,
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text(
+                                text = "Upload",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.secondarySurface)
+                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Sinkronkan arsip ZIP ke folder aplikasi pribadi di Google Drive Anda.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LiquidGlassButton(
+                                onClick = onConnectOrUploadDrive,
+                                isPrimary = true,
+                                enabled = !syncInProgress,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                            ) {
+                                Text(
+                                    text = "Hubungkan Akun Google",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            TextButton(
+                                onClick = onOpenDriveGuide,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Panduan OAuth",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.primary,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text(
-                    text = "Backup Lokal (.zip)",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Ekspor atau pulihkan seluruh transaksi, target tabungan, dan gambar WebP dalam satu arsip ZIP.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     LiquidGlassButton(
                         onClick = onExportZip,
                         isPrimary = false,
                         enabled = !syncInProgress,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .height(44.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FileUpload,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
                         Text(
                             text = "Export Backup (.zip)",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.textPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -440,222 +655,25 @@ fun PengaturanScreen(
                         isPrimary = false,
                         enabled = !syncInProgress,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .height(44.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FileDownload,
-                            contentDescription = null,
-                            tint = colors.transfer,
-                            modifier = Modifier.size(18.dp)
-                        )
                         Text(
-                            text = "Restore dari (.zip)",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "Restore (.zip)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.textPrimary,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.8.dp)
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Google Drive (appDataFolder)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = onOpenDriveGuide,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Panduan Setup OAuth",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.primary
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val connectedEmail = driveMeta.connectedEmail
-                if (!connectedEmail.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.incomeContainer.copy(alpha = 0.72f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudDone,
-                            contentDescription = null,
-                            tint = colors.income,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = connectedEmail,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = driveMeta.lastSyncedEpochMs?.let {
-                                    "Terakhir sinkron: ${formatSyncTimestamp(it)}"
-                                } ?: "Terhubung • Belum pernah upload sync",
-                                style = MaterialTheme.typography.bodySmall.tabularNums,
-                                color = colors.textSecondary
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LiquidGlassButton(
-                            onClick = onConnectOrUploadDrive,
-                            isPrimary = true,
-                            enabled = !syncInProgress,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudUpload,
-                                contentDescription = null,
-                                tint = colors.onPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Upload Sync",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.onPrimary
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            LiquidGlassButton(
-                                onClick = onDownloadDrive,
-                                isPrimary = false,
-                                enabled = !syncInProgress,
-                                modifier = Modifier
-                                    .weight(1.35f)
-                                    .height(44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudDownload,
-                                    contentDescription = null,
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Restore dari Drive",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            LiquidGlassButton(
-                                onClick = onDisconnectDrive,
-                                isPrimary = false,
-                                enabled = !syncInProgress,
-                                modifier = Modifier
-                                    .weight(0.85f)
-                                    .height(44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LinkOff,
-                                    contentDescription = null,
-                                    tint = colors.expense,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Putuskan",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.expense,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.glassSurfaceFallback.copy(alpha = 0.6f))
-                            .border(0.8.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudOff,
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Sinkronkan arsip ZIP terisolasi ke folder aplikasi pribadi di Google Drive Anda.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    LiquidGlassButton(
-                        onClick = onConnectOrUploadDrive,
-                        isPrimary = true,
-                        enabled = !syncInProgress,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudUpload,
-                            contentDescription = null,
-                            tint = colors.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Hubungkan Akun Google",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.onPrimary
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
 
-        item(key = "footer") {
+        item(key = "footer", contentType = "footer") {
             Text(
-                text = "Saku • Pengelola Keuangan Pribadi",
+                text = "Saku V2 \u2022 Pengelola Keuangan Pribadi",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textMuted,
                 textAlign = TextAlign.Center,
@@ -683,36 +701,37 @@ private fun ThemeModeSegmentedControl(
     onSelectMode: (ThemeMode) -> Unit
 ) {
     val colors = SakuTheme.colors
-    val options = listOf(
-        ThemeMode.LIGHT to "Terang",
-        ThemeMode.DARK to "Gelap",
-        ThemeMode.SYSTEM to "Sistem"
-    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.glassSurfaceFallback.copy(alpha = 0.65f))
-            .border(0.8.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.secondarySurface)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        options.forEach { (mode, label) ->
+        ThemeModeOptions.forEach { (mode, label) ->
             val selected = mode == selectedMode
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) colors.primary else Color.Transparent)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) colors.sheetSurface else Color.Transparent)
+                    .then(
+                        if (selected) {
+                            Modifier.border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(10.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clickable { onSelectMode(mode) }
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) colors.onPrimary else colors.textSecondary,
+                    color = if (selected) colors.primary else colors.textSecondary,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                 )
             }
@@ -721,18 +740,15 @@ private fun ThemeModeSegmentedControl(
 }
 
 @Composable
-private fun SettingsIconTile(
+private fun SettingsSolidIconTile(
     icon: ImageVector,
-    tint: Color,
-    containerColor: Color
+    backgroundColor: Color
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedContainer = containerColor
     Box(
         modifier = Modifier
             .size(38.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(tint.copy(alpha = 1f)),
+            .clip(RoundedCornerShape(11.dp))
+            .background(backgroundColor),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -747,8 +763,7 @@ private fun SettingsIconTile(
 @Composable
 private fun SettingsNavigationRow(
     icon: ImageVector,
-    tint: Color,
-    containerColor: Color,
+    tileColor: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -768,10 +783,9 @@ private fun SettingsNavigationRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SettingsIconTile(
+            SettingsSolidIconTile(
                 icon = icon,
-                tint = tint,
-                containerColor = containerColor
+                backgroundColor = tileColor
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -801,5 +815,5 @@ private fun SettingsNavigationRow(
 
 private fun formatSyncTimestamp(epochMs: Long): String {
     val zoned = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault())
-    return zoned.format(DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID")))
+    return zoned.format(SyncTimestampFormatter)
 }

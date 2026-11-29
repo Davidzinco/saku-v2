@@ -18,26 +18,22 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,16 +41,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.saku.v2.data.MediaManagerContract
 import com.saku.v2.data.model.SakuAppState
 import com.saku.v2.data.model.SakuStateCalculator
 import com.saku.v2.data.model.SavingsGoal
+import com.saku.v2.ui.components.IndonesianLocale
 import com.saku.v2.ui.components.SakuEmptyState
 import com.saku.v2.ui.components.SakuTintedIconBadge
+import com.saku.v2.ui.components.sakuIconForKey
 import com.saku.v2.ui.liquidglass.LiquidGlassButton
 import com.saku.v2.ui.liquidglass.LiquidGlassCard
 import com.saku.v2.ui.sheets.resolveMineralAccent
@@ -65,8 +65,13 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 import kotlin.math.roundToInt
+
+private val GoalDeadlineFullFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM yyyy", IndonesianLocale)
+
+private val GoalDeadlineMonthFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM yyyy", IndonesianLocale)
 
 @Composable
 fun NabungScreen(
@@ -76,16 +81,21 @@ fun NabungScreen(
     onOpenEditGoal: (SavingsGoal) -> Unit,
     onOpenDeposit: (SavingsGoal) -> Unit,
     onOpenWithdraw: (SavingsGoal) -> Unit,
-    onDeleteGoal: (SavingsGoal) -> Unit,
+    onDeleteGoal: (SavingsGoal) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedDelete = onDeleteGoal
+
     val colors = SakuTheme.colors
     val privacyBlur = state.preferences.privacyBlur
-    var goalPendingDelete by remember { mutableStateOf<SavingsGoal?>(null) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
-    val goalSnapshots = remember(state.savingsGoals, state.transactions) {
+    val savedByGoalId = remember(state) { SakuStateCalculator.savingsGoalSavedMap(state) }
+
+    val goalSnapshots = remember(state.savingsGoals, savedByGoalId) {
         state.savingsGoals.map { goal ->
-            val saved = SakuStateCalculator.savingsGoalSavedAmount(state, goal.id)
+            val saved = savedByGoalId[goal.id] ?: 0L
             val reached = goal.targetAmount > 0L && saved >= goal.targetAmount
             GoalSnapshot(goal = goal, saved = saved, isReached = reached)
         }.sortedWith(
@@ -95,25 +105,34 @@ fun NabungScreen(
         )
     }
 
-    val totalSaved = remember(state.savingsGoals, state.transactions) {
-        SakuStateCalculator.totalSavingsAmount(state)
+    val priorityGoalId = remember(goalSnapshots) {
+        goalSnapshots.firstOrNull { !it.isReached }?.goal?.id
     }
+    val totalSaved = remember(savedByGoalId) { savedByGoalId.values.sum() }
     val totalTarget = remember(state.savingsGoals) {
         state.savingsGoals.sumOf { it.targetAmount.coerceAtLeast(0L) }
     }
-    val reachedCount = goalSnapshots.count { it.isReached }
+    val reachedCount = remember(goalSnapshots) { goalSnapshots.count { it.isReached } }
     val activeCount = goalSnapshots.size - reachedCount
+
+    val displayedGoals = remember(goalSnapshots, selectedTab) {
+        if (selectedTab == 0) {
+            goalSnapshots.filter { !it.isReached }
+        } else {
+            goalSnapshots.filter { it.isReached }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item(key = "status_spacer") {
+        item(key = "status_spacer", contentType = "status_spacer") {
             Spacer(modifier = Modifier.statusBarsPadding())
         }
 
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -122,7 +141,7 @@ fun NabungScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Nabung",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = colors.textPrimary
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -138,7 +157,7 @@ fun NabungScreen(
                 LiquidGlassButton(
                     onClick = onOpenCreateGoal,
                     isPrimary = true,
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.height(42.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -157,18 +176,20 @@ fun NabungScreen(
             }
         }
 
-        item(key = "hero_summary") {
+        item(key = "hero_summary", contentType = "hero_summary") {
             SavingsHeroCard(
                 totalSaved = totalSaved,
                 totalTarget = totalTarget,
                 activeCount = activeCount,
                 reachedCount = reachedCount,
+                selectedTab = selectedTab,
+                onSelectTab = { selectedTab = it },
                 privacyBlur = privacyBlur
             )
         }
 
         if (goalSnapshots.isEmpty()) {
-            item(key = "empty_goals") {
+            item(key = "empty_goals", contentType = "empty_goals") {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     SakuEmptyState(
                         icon = Icons.Rounded.Savings,
@@ -195,106 +216,61 @@ fun NabungScreen(
                     }
                 }
             }
+        } else if (displayedGoals.isEmpty()) {
+            item(key = "empty_tab_goals", contentType = "empty_goals") {
+                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                    SakuEmptyState(
+                        icon = Icons.Rounded.Savings,
+                        title = if (selectedTab == 0) "Semua target telah tercapai" else "Belum ada target tercapai",
+                        subtitle = if (selectedTab == 0) {
+                            "Hebat! Buat target baru untuk melanjutkan rencana tabunganmu."
+                        } else {
+                            "Terus setor ke target aktif hingga 100% tercapai."
+                        }
+                    )
+                }
+            }
         } else {
             items(
-                items = goalSnapshots,
-                key = { it.goal.id }
+                items = displayedGoals,
+                key = { it.goal.id },
+                contentType = { "savings_goal" }
             ) { snapshot ->
                 SavingsGoalCard(
                     snapshot = snapshot,
+                    isPriority = !snapshot.isReached && snapshot.goal.id == priorityGoalId,
                     privacyBlur = privacyBlur,
                     mediaManager = mediaManager,
                     onClickCard = { onOpenEditGoal(snapshot.goal) },
                     onDeposit = { onOpenDeposit(snapshot.goal) },
-                    onWithdraw = { onOpenWithdraw(snapshot.goal) },
-                    onRequestDelete = { goalPendingDelete = snapshot.goal }
+                    onWithdraw = { onOpenWithdraw(snapshot.goal) }
                 )
             }
         }
 
-        item(key = "transaction_link_footnote") {
-            LiquidGlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(16.dp)
+        item(key = "transaction_link_footnote", contentType = "footnote") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.transferContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = colors.transfer,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "Sinkronisasi Otomatis ke Ledger",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "Setiap Setor tabungan otomatis tercatat sebagai pengeluaran dari sumber dana pilihan, dan Tarik tabungan tercatat sebagai pemasukan di Transaksi.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(17.dp)
+                )
+                Text(
+                    text = "Setiap setor & tarik tercatat otomatis di transaksi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
-    }
-
-    goalPendingDelete?.let { targetGoal ->
-        AlertDialog(
-            onDismissRequest = { goalPendingDelete = null },
-            containerColor = colors.sheetSurface,
-            titleContentColor = colors.textPrimary,
-            textContentColor = colors.textSecondary,
-            title = {
-                Text(
-                    text = "Hapus Target Tabungan?",
-                    style = MaterialTheme.typography.titleMedium
-                )
-            },
-            text = {
-                Text(
-                    text = "Target \"${targetGoal.name}\" akan dihapus. Riwayat transaksi sebelumnya tetap aman tersimpan di ledger.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteGoal(targetGoal)
-                        goalPendingDelete = null
-                    }
-                ) {
-                    Text(
-                        text = "Hapus",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.expense
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { goalPendingDelete = null }) {
-                    Text(
-                        text = "Batal",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.textSecondary
-                    )
-                }
-            }
-        )
     }
 }
 
@@ -310,6 +286,8 @@ private fun SavingsHeroCard(
     totalTarget: Long,
     activeCount: Int,
     reachedCount: Int,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
     privacyBlur: Boolean
 ) {
     val colors = SakuTheme.colors
@@ -326,8 +304,8 @@ private fun SavingsHeroCard(
 
     LiquidGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        contentPadding = PaddingValues(20.dp)
+        shape = RoundedCornerShape(24.dp),
+        contentPadding = PaddingValues(18.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -342,13 +320,14 @@ private fun SavingsHeroCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(colors.incomeContainer)
+                    .background(colors.secondarySurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(50))
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "$percent%",
+                    text = "$percent% tercapai",
                     style = MaterialTheme.typography.labelMedium.tabularNums,
-                    color = colors.income,
+                    color = colors.textPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -358,7 +337,9 @@ private fun SavingsHeroCard(
 
         Text(
             text = SakuStateCalculator.formatRupiah(totalSaved, masked = privacyBlur),
-            style = MaterialTheme.typography.displayMedium.tabularNums,
+            style = MaterialTheme.typography.displayMedium.tabularNums.copy(
+                fontWeight = FontWeight.ExtraBold
+            ),
             color = colors.textPrimary
         )
 
@@ -381,35 +362,38 @@ private fun SavingsHeroCard(
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(50))
-                .background(colors.cardBorderSubtle)
+                .background(colors.secondarySurface)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(progress)
                     .height(8.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(colors.income)
+                    .background(colors.primary)
             )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        // Interactive 2-Tab Segmented Switcher (Aktif / Tercapai)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.secondarySurface)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            HeroStatPill(
-                label = "Aktif",
-                value = "$activeCount target",
-                containerColor = colors.primaryContainer,
-                contentColor = colors.primary,
+            SavingsFilterTab(
+                label = "Aktif ($activeCount)",
+                selected = selectedTab == 0,
+                onClick = { onSelectTab(0) },
                 modifier = Modifier.weight(1f)
             )
-            HeroStatPill(
-                label = "Tercapai",
-                value = "$reachedCount target",
-                containerColor = colors.incomeContainer,
-                contentColor = colors.income,
+            SavingsFilterTab(
+                label = "Tercapai ($reachedCount)",
+                selected = selectedTab == 1,
+                onClick = { onSelectTab(1) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -417,31 +401,34 @@ private fun SavingsHeroCard(
 }
 
 @Composable
-private fun HeroStatPill(
+private fun SavingsFilterTab(
     label: String,
-    value: String,
-    containerColor: Color,
-    contentColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = SakuTheme.colors
-    Row(
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(containerColor.copy(alpha = if (colors.isDark) 0.72f else 0.85f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) colors.sheetSurface else Color.Transparent)
+            .then(
+                if (selected) {
+                    Modifier.border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(10.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textSecondary
-        )
-        Text(
-            text = value,
             style = MaterialTheme.typography.labelLarge.tabularNums,
-            color = contentColor
+            color = if (selected) colors.primary else colors.textSecondary,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }
@@ -449,12 +436,12 @@ private fun HeroStatPill(
 @Composable
 private fun SavingsGoalCard(
     snapshot: GoalSnapshot,
+    isPriority: Boolean,
     privacyBlur: Boolean,
     mediaManager: MediaManagerContract,
     onClickCard: () -> Unit,
     onDeposit: () -> Unit,
-    onWithdraw: () -> Unit,
-    onRequestDelete: () -> Unit
+    onWithdraw: () -> Unit
 ) {
     val colors = SakuTheme.colors
     val goal = snapshot.goal
@@ -476,10 +463,19 @@ private fun SavingsGoalCard(
         0
     }
 
+    val context = LocalContext.current
     val coverFile = remember(goal.coverFileName) {
         goal.coverFileName?.takeIf { it.isNotBlank() }?.let { mediaManager.resolveMediaFile(it) }
     }
     val hasCover = coverFile != null && coverFile.exists()
+    val coverRequest = remember(coverFile, context) {
+        coverFile?.let { file ->
+            ImageRequest.Builder(context)
+                .data(file)
+                .size(800, 320)
+                .build()
+        }
+    }
 
     LiquidGlassCard(
         modifier = Modifier.fillMaxWidth(),
@@ -491,10 +487,10 @@ private fun SavingsGoalCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(136.dp)
+                    .height(116.dp)
             ) {
                 AsyncImage(
-                    model = coverFile,
+                    model = coverRequest,
                     contentDescription = goal.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -505,9 +501,9 @@ private fun SavingsGoalCard(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.28f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.42f)
+                                    Color.Black.copy(alpha = 0.22f),
+                                    Color.Black.copy(alpha = 0.45f),
+                                    Color.Black.copy(alpha = 0.72f)
                                 )
                             )
                         )
@@ -516,55 +512,143 @@ private fun SavingsGoalCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .align(Alignment.BottomStart)
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SakuTintedIconBadge(
-                        iconKey = goal.iconKey,
-                        tint = Color.White,
-                        containerColor = rawAccentColor.copy(alpha = 0.88f),
-                        size = 38.dp
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (goal.iconKey.startsWith("emoji:")) {
+                            Text(
+                                text = goal.iconKey.removePrefix("emoji:"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        } else {
+                            Icon(
+                                imageVector = sakuIconForKey(goal.iconKey),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
 
-                    GoalDeleteIconChip(
-                        tint = Color.White,
-                        containerColor = Color.Black.copy(alpha = 0.36f),
-                        onClick = onRequestDelete
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = goal.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val coverSubtitle = when {
+                            snapshot.isReached -> "Target tercapai \u2022 Foto Sampul"
+                            goal.deadlineEpochMs != null -> "${formatCoverDeadline(goal.deadlineEpochMs)} \u2022 Foto Sampul"
+                            else -> "Foto Sampul"
+                        }
+                        Text(
+                            text = coverSubtitle,
+                            style = MaterialTheme.typography.labelSmall.tabularNums,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.20f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(50))
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "$percent%",
+                            style = MaterialTheme.typography.labelMedium.tabularNums,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         } else {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                accentColor.copy(alpha = if (colors.isDark) 0.24f else 0.13f),
-                                accentColor.copy(alpha = if (colors.isDark) 0.08f else 0.03f)
-                            )
-                        )
-                    )
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .background(colors.secondarySurface.copy(alpha = if (colors.isDark) 0.55f else 0.50f))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SakuTintedIconBadge(
                         iconKey = goal.iconKey,
-                        tint = accentColor,
-                        containerColor = accentColor.copy(alpha = if (colors.isDark) 0.24f else 0.15f),
-                        size = 42.dp
+                        tint = rawAccentColor,
+                        containerColor = rawAccentColor.copy(alpha = if (colors.isDark) 0.22f else 0.12f),
+                        size = 42.dp,
+                        filled = false
                     )
 
-                    GoalDeleteIconChip(
-                        tint = colors.textSecondary,
-                        containerColor = colors.glassSurfaceFallback.copy(alpha = 0.6f),
-                        onClick = onRequestDelete
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = goal.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        if (snapshot.isReached) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = colors.income,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Target tercapai",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.income
+                                )
+                            }
+                        } else if (goal.deadlineEpochMs != null) {
+                            DeadlineBadge(deadlineEpochMs = goal.deadlineEpochMs)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.sheetSurface)
+                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(50))
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "$percent%",
+                            style = MaterialTheme.typography.labelMedium.tabularNums,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -572,111 +656,87 @@ private fun SavingsGoalCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = goal.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    if (snapshot.isReached) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = colors.income,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Target tercapai",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.income
-                            )
-                        }
-                    } else if (goal.deadlineEpochMs != null) {
-                        DeadlineBadge(deadlineEpochMs = goal.deadlineEpochMs)
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            if (snapshot.isReached) colors.incomeContainer
-                            else accentColor.copy(alpha = if (colors.isDark) 0.24f else 0.13f)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "$percent%",
-                        style = MaterialTheme.typography.labelMedium.tabularNums,
-                        color = if (snapshot.isReached) colors.income else accentColor,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = SakuStateCalculator.formatRupiah(saved, masked = privacyBlur),
+                    style = MaterialTheme.typography.titleLarge.tabularNums.copy(
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    modifier = Modifier.alignByBaseline()
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "/ ${SakuStateCalculator.formatRupiah(goal.targetAmount, masked = privacyBlur)}",
+                    style = MaterialTheme.typography.bodySmall.tabularNums,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.alignByBaseline()
+                )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(colors.secondarySurface)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (snapshot.isReached) colors.income else accentColor)
+                )
+            }
+
+            if (!snapshot.isReached || isPriority) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = SakuStateCalculator.formatRupiah(saved, masked = privacyBlur),
-                        style = MaterialTheme.typography.titleLarge.tabularNums,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "/ ${SakuStateCalculator.formatRupiah(goal.targetAmount, masked = privacyBlur)}",
-                        style = MaterialTheme.typography.bodySmall.tabularNums,
-                        color = colors.textSecondary
-                    )
-                }
+                    if (!snapshot.isReached && !privacyBlur) {
+                        val remaining = (goal.targetAmount - saved).coerceAtLeast(0L)
+                        Text(
+                            text = "Kurang ${SakuStateCalculator.formatRupiah(remaining)}",
+                            style = MaterialTheme.typography.labelMedium.tabularNums,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(colors.cardBorderSubtle)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (snapshot.isReached) colors.income else accentColor)
-                    )
-                }
-
-                if (!snapshot.isReached && !privacyBlur) {
-                    val remaining = (goal.targetAmount - saved).coerceAtLeast(0L)
-                    Text(
-                        text = "Kurang ${SakuStateCalculator.formatRupiah(remaining)}",
-                        style = MaterialTheme.typography.labelMedium.tabularNums,
-                        color = colors.textMuted
-                    )
+                    if (isPriority) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(colors.secondarySurface)
+                                .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "Prioritas",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
                 }
             }
+
+            Spacer(modifier = Modifier.height(2.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -685,7 +745,7 @@ private fun SavingsGoalCard(
                 LiquidGlassButton(
                     onClick = onDeposit,
                     isPrimary = true,
-                    tint = colors.income,
+                    tint = colors.primary,
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
@@ -731,62 +791,32 @@ private fun SavingsGoalCard(
 }
 
 @Composable
-private fun GoalDeleteIconChip(
-    tint: Color,
-    containerColor: Color,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(containerColor)
-            .border(0.6.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.DeleteOutline,
-            contentDescription = "Hapus Target",
-            tint = tint,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
 private fun DeadlineBadge(deadlineEpochMs: Long) {
     val colors = SakuTheme.colors
-    val zone = ZoneId.systemDefault()
+    val zone = remember { ZoneId.systemDefault() }
     val deadlineText = remember(deadlineEpochMs) {
         val date = Instant.ofEpochMilli(deadlineEpochMs).atZone(zone).toLocalDate()
         val today = LocalDate.now(zone)
         val daysLeft = ChronoUnit.DAYS.between(today, date)
-        val formattedDate = date.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.forLanguageTag("id-ID")))
+        val formattedDate = date.format(GoalDeadlineFullFormatter)
         when {
-            daysLeft < 0 -> "Lewat tenggat • $formattedDate"
+            daysLeft < 0 -> "Lewat tenggat \u2022 $formattedDate"
             daysLeft == 0L -> "Jatuh tempo hari ini"
-            daysLeft <= 30L -> "$daysLeft hari lagi • $formattedDate"
+            daysLeft <= 60L -> "$daysLeft hari lagi \u2022 $formattedDate"
             else -> "Target $formattedDate"
         }
     }
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Event,
-            contentDescription = null,
-            tint = colors.textSecondary,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = deadlineText,
-            style = MaterialTheme.typography.labelMedium.tabularNums,
-            color = colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+    Text(
+        text = deadlineText,
+        style = MaterialTheme.typography.labelSmall.tabularNums,
+        color = colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+private fun formatCoverDeadline(deadlineEpochMs: Long): String {
+    val date = Instant.ofEpochMilli(deadlineEpochMs).atZone(ZoneId.systemDefault()).toLocalDate()
+    return "Target ${date.format(GoalDeadlineMonthFormatter)}"
 }

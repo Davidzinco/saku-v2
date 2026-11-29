@@ -1,5 +1,6 @@
 package com.saku.v2.ui.sheets
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,27 +8,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,17 +47,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.saku.v2.data.MediaManagerContract
 import com.saku.v2.data.model.SakuAppState
 import com.saku.v2.data.model.SakuStateCalculator
 import com.saku.v2.data.model.Transaction
 import com.saku.v2.data.model.TransactionType
-import com.saku.v2.ui.components.SakuTintedIconBadge
 import com.saku.v2.ui.components.formatIndonesianDateTime
 import com.saku.v2.ui.components.transactionTypeLabel
 import com.saku.v2.ui.theme.SakuTheme
@@ -98,10 +96,14 @@ fun TransactionDetailSheet(
         transaction.savingsGoalId?.let { id -> state.savingsGoals.firstOrNull { it.id == id } }
     }
 
-    val (badgeBg, badgeTint, prefix) = when (transaction.type) {
-        TransactionType.EXPENSE -> Triple(colors.expenseContainer, colors.expense, "-")
-        TransactionType.INCOME -> Triple(colors.incomeContainer, colors.income, "+")
-        TransactionType.TRANSFER -> Triple(colors.transferContainer, colors.transfer, "")
+    val (semanticTint, prefix) = when (transaction.type) {
+        TransactionType.EXPENSE -> colors.expense to "-"
+        TransactionType.INCOME -> colors.income to "+"
+        TransactionType.TRANSFER -> colors.primary to ""
+    }
+
+    val transactionTitle = remember(transaction.note, category?.name, transaction.type) {
+        transaction.note.ifBlank { category?.name ?: transactionTypeLabel(transaction.type) }
     }
 
     ModalBottomSheet(
@@ -119,164 +121,122 @@ fun TransactionDetailSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Top row: plain bold semantic text (no capsule pill) + 34dp circular close button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(badgeBg)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = transactionTypeLabel(transaction.type),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = badgeTint
-                    )
-                }
+                Text(
+                    text = transactionTypeLabel(transaction.type),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = semanticTint
+                )
 
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup",
-                        tint = colors.textSecondary
-                    )
-                }
+                SakuCircularCloseButton(onDismiss = onDismiss)
             }
 
-            // Amount display
+            // Amount + transaction title directly underneath (eye reveal toggle only when privacyBlur is active)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val formattedAmount = SakuStateCalculator.formatRupiah(
-                    amount = transaction.amount,
-                    masked = !revealAmount
-                )
-                Text(
-                    text = if (revealAmount) "$prefix$formattedAmount" else formattedAmount,
-                    style = MaterialTheme.typography.displayMedium.tabularNums.copy(
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = if (revealAmount) badgeTint else colors.textPrimary
-                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = if (state.preferences.privacyBlur) 12.dp else 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    val formattedAmount = SakuStateCalculator.formatRupiah(
+                        amount = transaction.amount,
+                        masked = !revealAmount
+                    )
+                    Text(
+                        text = if (revealAmount) "$prefix$formattedAmount" else formattedAmount,
+                        style = MaterialTheme.typography.displayMedium.tabularNums.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (revealAmount) semanticTint else colors.textPrimary
+                    )
+                    Text(
+                        text = transactionTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 if (state.preferences.privacyBlur) {
-                    IconButton(onClick = { revealAmount = !revealAmount }) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(colors.secondarySurface)
+                            .clickable { revealAmount = !revealAmount },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = if (revealAmount) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            imageVector = if (revealAmount) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                             contentDescription = "Tampilkan atau sembunyikan nominal",
-                            tint = colors.textSecondary
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
 
-            // Linked savings badge if any
+            // Linked savings goal banner: neutral secondarySurface bordered card
             if (linkedGoal != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.incomeContainer)
-                        .border(0.75.dp, colors.income.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.secondarySurface)
+                        .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Savings,
                         contentDescription = null,
-                        tint = colors.income,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Terhubung ke target tabungan: ${linkedGoal.name}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.income
+                        text = "Terhubung ke target tabungan \u2022 ${linkedGoal.name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
                     )
                 }
             }
 
-            // Detail metadata card
+            // Clean border-first metadata card — NO colored dots
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.canvasGradientStart)
-                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.sheetSurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (transaction.type == TransactionType.TRANSFER) {
-                    Text(
-                        text = "Alur Transfer",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.textSecondary
+                    DetailCleanRow(
+                        label = "Alur Transfer",
+                        value = "${sourceAccount?.name ?: "Akun Asal"} \u2192 ${destAccount?.name ?: "Akun Tujuan"}"
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val srcTint = sourceAccount?.let { Color(it.colorHex) } ?: colors.transfer
-                            SakuTintedIconBadge(
-                                iconKey = sourceAccount?.iconKey ?: "wallet",
-                                tint = srcTint,
-                                containerColor = srcTint.copy(alpha = 0.14f),
-                                size = 34.dp
-                            )
-                            Text(
-                                text = sourceAccount?.name ?: "Akun Asal",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.textPrimary
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = "ke",
-                            tint = colors.transfer,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val dstTint = destAccount?.let { Color(it.colorHex) } ?: colors.transfer
-                            SakuTintedIconBadge(
-                                iconKey = destAccount?.iconKey ?: "wallet",
-                                tint = dstTint,
-                                containerColor = dstTint.copy(alpha = 0.14f),
-                                size = 34.dp
-                            )
-                            Text(
-                                text = destAccount?.name ?: "Akun Tujuan",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.textPrimary
-                            )
-                        }
-                    }
                 } else {
-                    DetailRow(
+                    DetailCleanRow(
                         label = "Akun",
-                        value = sourceAccount?.name ?: "Akun",
-                        iconKey = sourceAccount?.iconKey ?: "wallet",
-                        tint = sourceAccount?.let { Color(it.colorHex) } ?: colors.primary
+                        value = sourceAccount?.name ?: "Akun"
                     )
                     HorizontalDivider(color = colors.cardBorderSubtle)
-                    DetailRow(
+                    DetailCleanRow(
                         label = "Kategori",
-                        value = category?.name ?: "Tanpa Kategori",
-                        iconKey = category?.iconKey ?: "category",
-                        tint = category?.let { Color(it.colorHex) } ?: badgeTint
+                        value = category?.name ?: "Tanpa Kategori"
                     )
                 }
 
@@ -294,7 +254,7 @@ fun TransactionDetailSheet(
                     )
                     Text(
                         text = formatIndonesianDateTime(transaction.timestampEpochMs),
-                        style = MaterialTheme.typography.titleSmall.tabularNums,
+                        style = MaterialTheme.typography.titleSmall.tabularNums.copy(fontWeight = FontWeight.Bold),
                         color = colors.textPrimary
                     )
                 }
@@ -318,51 +278,82 @@ fun TransactionDetailSheet(
 
             // Receipt image preview if attached
             if (!transaction.receiptFileName.isNullOrBlank()) {
+                val context = LocalContext.current
                 val receiptFile = remember(transaction.receiptFileName) {
                     mediaManager.resolveMediaFile(transaction.receiptFileName)
                 }
+                val receiptPreviewRequest = remember(receiptFile, context) {
+                    ImageRequest.Builder(context)
+                        .data(receiptFile)
+                        .size(1024)
+                        .build()
+                }
+                val receiptSizeLabel = remember(receiptFile) {
+                    val bytes = runCatching {
+                        if (receiptFile.exists()) receiptFile.length() else 0L
+                    }.getOrDefault(0L)
+                    if (bytes > 0L) {
+                        val sizeKb = ((bytes + 1023L) / 1024L).coerceAtLeast(1L)
+                        "WebP \u2022 $sizeKb KB"
+                    } else {
+                        "WebP"
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Foto Struk",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.textSecondary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Foto Struk",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = receiptSizeLabel,
+                            style = MaterialTheme.typography.labelMedium.tabularNums,
+                            color = colors.textMuted
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(190.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colors.canvasGradientMid)
-                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.secondarySurface)
+                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
                             .clickable { showFullscreenReceipt = true }
                     ) {
                         AsyncImage(
-                            model = receiptFile,
+                            model = receiptPreviewRequest,
                             contentDescription = "Foto struk transaksi",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
+                        // Top-right 36dp Soft Cobalt square expand button
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(10.dp)
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.sheetSurface.copy(alpha = 0.90f)),
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.primaryContainer)
+                                .border(1.dp, colors.primaryBorder, RoundedCornerShape(10.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ZoomIn,
+                                imageVector = Icons.Rounded.OpenInFull,
                                 contentDescription = "Perbesar foto struk",
                                 tint = colors.primary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Action buttons
+            // Bottom action buttons: Soft Rose Hapus + Royal Cobalt Edit Transaksi
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -372,42 +363,37 @@ fun TransactionDetailSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.expenseContainer,
                         contentColor = colors.expense
                     ),
-                    border = androidx.compose.foundation.BorderStroke(
+                    border = BorderStroke(
                         width = 1.dp,
-                        color = colors.expense.copy(alpha = 0.45f)
+                        color = colors.expense.copy(alpha = 0.28f)
                     )
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = "Hapus",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Hapus", style = MaterialTheme.typography.labelLarge)
                 }
 
                 Button(
                     onClick = { onEdit(transaction) },
                     modifier = Modifier
-                        .weight(1.3f)
+                        .weight(1.45f)
                         .height(50.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.primary,
                         contentColor = colors.onPrimary
                     )
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = "Edit Transaksi",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Edit Transaksi", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -451,8 +437,15 @@ fun TransactionDetailSheet(
     }
 
     if (showFullscreenReceipt && !transaction.receiptFileName.isNullOrBlank()) {
+        val context = LocalContext.current
         val receiptFile = remember(transaction.receiptFileName) {
             mediaManager.resolveMediaFile(transaction.receiptFileName)
+        }
+        val fullscreenRequest = remember(receiptFile, context) {
+            ImageRequest.Builder(context)
+                .data(receiptFile)
+                .size(1600)
+                .build()
         }
         Dialog(
             onDismissRequest = { showFullscreenReceipt = false },
@@ -466,7 +459,7 @@ fun TransactionDetailSheet(
                     .padding(16.dp)
             ) {
                 AsyncImage(
-                    model = receiptFile,
+                    model = fullscreenRequest,
                     contentDescription = "Foto struk ukuran penuh",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -493,11 +486,9 @@ fun TransactionDetailSheet(
 }
 
 @Composable
-private fun DetailRow(
+private fun DetailCleanRow(
     label: String,
-    value: String,
-    iconKey: String,
-    tint: Color
+    value: String
 ) {
     val colors = SakuTheme.colors
     Row(
@@ -510,21 +501,12 @@ private fun DetailRow(
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SakuTintedIconBadge(
-                iconKey = iconKey,
-                tint = tint,
-                containerColor = tint.copy(alpha = 0.14f),
-                size = 28.dp
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.textPrimary
-            )
-        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

@@ -21,18 +21,16 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -66,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,7 +73,9 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.saku.v2.data.MediaManagerContract
 import com.saku.v2.data.model.Account
 import com.saku.v2.data.model.SakuAppState
@@ -85,6 +86,7 @@ import com.saku.v2.data.store.PendingQuickLog
 import com.saku.v2.ui.components.SakuTintedIconBadge
 import com.saku.v2.ui.components.findBestMatchingAccount
 import com.saku.v2.ui.components.formatIndonesianShortDate
+import com.saku.v2.ui.components.sakuIconForKey
 import com.saku.v2.ui.theme.SakuTheme
 import com.saku.v2.ui.theme.tabularNums
 import kotlinx.coroutines.launch
@@ -95,6 +97,22 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val FormTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+
+private val TRANSACTION_FORM_MODES: List<Pair<TransactionType, String>> = listOf(
+    TransactionType.EXPENSE to "Keluar",
+    TransactionType.INCOME to "Masuk",
+    TransactionType.TRANSFER to "Pindah Saldo"
+)
+
+private val TRANSACTION_QUICK_NOMINALS: List<Pair<Long, String>> = listOf(
+    25_000L to "25rb",
+    50_000L to "50rb",
+    100_000L to "100rb",
+    250_000L to "250rb"
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -131,6 +149,9 @@ fun TransactionFormSheet(
             state.accounts.filter { it.isArchived && (it.id == tx.accountId || it.id == tx.toAccountId) }
         }.orEmpty()
         (activeAccounts + archivedUsed).distinctBy { it.id }
+    }
+    val balancesByAccountId = remember(state) {
+        SakuStateCalculator.accountBalancesMap(state)
     }
 
     val formSeedKey = remember(initialTransaction?.id, initialQuickLog?.id, initialType) {
@@ -235,70 +256,94 @@ fun TransactionFormSheet(
             ) {
                 Text(
                     text = if (initialTransaction != null) "Edit Transaksi" else "Catat Transaksi",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary
                 )
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup",
-                        tint = colors.textSecondary
-                    )
-                }
+                SakuCircularCloseButton(onDismiss = onDismiss)
             }
 
             if (initialQuickLog != null && initialTransaction == null) {
+                val detectedDetail = initialQuickLog.suggestedNote.trim()
+                val bannerSubtitle = when {
+                    detectedDetail.isBlank() -> "Pembayaran terdeteksi otomatis \u2022 periksa sebelum simpan"
+                    detectedDetail.startsWith("Pembayaran", ignoreCase = true) -> "$detectedDetail terdeteksi"
+                    else -> "Pembayaran $detectedDetail terdeteksi"
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.primaryContainer)
-                        .border(0.75.dp, colors.primary.copy(alpha = 0.20f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.secondarySurface)
+                        .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Dari notifikasi ${initialQuickLog.sourceApp} \u2022 Periksa nominal & akun, belum tersimpan otomatis",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.primary
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.primaryContainer)
+                            .border(1.dp, colors.primaryBorder, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsNone,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Dari Quick-Log \u2022 ${initialQuickLog.sourceApp}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = bannerSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
-            // Segmented mode pill
+            // V2.2 Mode segmented control: neutral track + crisp sheetSurface active pill with semantic text color
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.canvasGradientMid)
-                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.secondarySurface)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val modes = listOf(
-                    TransactionType.EXPENSE to "Keluar",
-                    TransactionType.INCOME to "Masuk",
-                    TransactionType.TRANSFER to "Pindah Saldo"
-                )
-                modes.forEach { (mode, label) ->
+                TRANSACTION_FORM_MODES.forEach { (mode, label) ->
                     val selected = txType == mode
-                    val activeFill = when (mode) {
+                    val semanticTint = when (mode) {
                         TransactionType.EXPENSE -> colors.expense
                         TransactionType.INCOME -> colors.income
-                        TransactionType.TRANSFER -> colors.transfer
+                        TransactionType.TRANSFER -> colors.primary
                     }
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) activeFill else Color.Transparent)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) colors.sheetSurface else Color.Transparent)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(10.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable {
                                 txType = mode
                                 if (mode != TransactionType.TRANSFER) {
@@ -319,8 +364,10 @@ fun TransactionFormSheet(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) colors.onPrimary else colors.textSecondary,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (selected) semanticTint else colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -334,27 +381,28 @@ fun TransactionFormSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.incomeContainer)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.secondarySurface)
+                        .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Savings,
                         contentDescription = null,
-                        tint = colors.income,
+                        tint = colors.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "Terhubung ke tabungan ${linkedGoal?.name ?: "Target"}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.income
+                        color = colors.textSecondary
                     )
                 }
             }
 
-            // Large numeric Rp input + quick nominal chips
+            // Cobalt-framed numeric Rp input + 4 equal-width quick nominal chips
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Nominal",
@@ -371,7 +419,7 @@ fun TransactionFormSheet(
                         Text(
                             text = "Rp ",
                             style = MaterialTheme.typography.headlineMedium.tabularNums,
-                            color = colors.textSecondary
+                            color = colors.textMuted
                         )
                     },
                     placeholder = {
@@ -388,59 +436,57 @@ fun TransactionFormSheet(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     visualTransformation = RupiahGroupingVisualTransformation,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.cardBorderSubtle,
-                        focusedContainerColor = colors.canvasGradientStart,
-                        unfocusedContainerColor = colors.canvasGradientStart
+                        unfocusedBorderColor = colors.primary,
+                        focusedContainerColor = colors.sheetSurface,
+                        unfocusedContainerColor = colors.sheetSurface,
+                        cursorColor = colors.primary
                     )
                 )
 
-                val quickNominals = listOf(
-                    25_000L to "25rb",
-                    50_000L to "50rb",
-                    100_000L to "100rb",
-                    250_000L to "250rb"
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    quickNominals.forEach { (nominal, label) ->
+                    TRANSACTION_QUICK_NOMINALS.forEach { (nominal, label) ->
                         val isSelected = parsedAmount == nominal
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (isSelected) colors.primaryContainer else colors.canvasGradientMid
+                                    if (isSelected) colors.primaryContainer else colors.secondarySurface
                                 )
                                 .border(
-                                    width = 0.75.dp,
-                                    color = if (isSelected) colors.primary else colors.cardBorderSubtle,
-                                    shape = RoundedCornerShape(12.dp)
+                                    width = if (isSelected) 1.dp else 0.75.dp,
+                                    color = if (isSelected) colors.primaryBorder else colors.cardBorderSubtle,
+                                    shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable { amountDigits = nominal.toString() }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelMedium.tabularNums,
-                                color = if (isSelected) colors.primary else colors.textSecondary
+                                style = MaterialTheme.typography.labelMedium.tabularNums.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (isSelected) colors.primary else colors.textPrimary
                             )
                         }
                     }
                 }
             }
 
-            // Account selector
+            // Account selector (single-pass balances map)
             AccountPickerRow(
                 label = if (txType == TransactionType.TRANSFER) "Dari Akun" else "Sumber Dana",
                 accounts = selectableAccounts,
                 selectedAccountId = selectedAccountId,
-                state = state,
+                balancesByAccountId = balancesByAccountId,
+                privacyBlur = state.preferences.privacyBlur,
                 onSelect = { chosen ->
                     selectedAccountId = chosen.id
                     if (txType == TransactionType.TRANSFER && selectedToAccountId == chosen.id) {
@@ -463,13 +509,14 @@ fun TransactionFormSheet(
                         label = "Ke Akun",
                         accounts = targetOptions,
                         selectedAccountId = selectedToAccountId.orEmpty(),
-                        state = state,
+                        balancesByAccountId = balancesByAccountId,
+                        privacyBlur = state.preferences.privacyBlur,
                         onSelect = { selectedToAccountId = it.id }
                     )
                 }
             }
 
-            // Category selector for EXPENSE / INCOME
+            // Category selector for EXPENSE / INCOME — 12dp pills with crisp 18dp vector icon or emoji
             if (txType != TransactionType.TRANSFER) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -483,34 +530,49 @@ fun TransactionFormSheet(
                     ) {
                         availableCategories.forEach { category ->
                             val selected = selectedCategoryId == category.id
-                            val catTint = Color(category.colorHex)
+                            val catTint = resolveMineralAccent(
+                                colorHex = category.colorHex,
+                                isDark = colors.isDark,
+                                fallback = colors.primary
+                            )
+                            val isEmoji = category.iconKey.startsWith("emoji:")
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
-                                        if (selected) catTint.copy(alpha = 0.16f)
-                                        else colors.canvasGradientMid
+                                        if (selected) colors.primaryContainer else colors.secondarySurface
                                     )
                                     .border(
                                         width = if (selected) 1.dp else 0.75.dp,
-                                        color = if (selected) catTint else colors.cardBorderSubtle,
-                                        shape = RoundedCornerShape(14.dp)
+                                        color = if (selected) colors.primaryBorder else colors.cardBorderSubtle,
+                                        shape = RoundedCornerShape(12.dp)
                                     )
                                     .clickable { selectedCategoryId = category.id }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SakuTintedIconBadge(
-                                    iconKey = category.iconKey,
-                                    tint = catTint,
-                                    containerColor = catTint.copy(alpha = 0.14f),
-                                    size = 24.dp
-                                )
+                                if (isEmoji) {
+                                    Text(
+                                        text = category.iconKey.removePrefix("emoji:"),
+                                        fontSize = 15.sp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = sakuIconForKey(category.iconKey),
+                                        contentDescription = null,
+                                        tint = catTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Text(
                                     text = category.name,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) colors.textPrimary else colors.textSecondary
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) colors.primary else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -527,13 +589,16 @@ fun TransactionFormSheet(
                 )
                 val today = remember { LocalDate.now(zoneId) }
                 val yesterday = remember(today) { today.minusDays(1) }
-                val customDateLabel = formatIndonesianShortDate(
-                    selectedDate.atTime(LocalTime.NOON).atZone(zoneId).toInstant().toEpochMilli(),
-                    zoneId
-                )
-                val timeLabel = remember(selectedTime) {
-                    selectedTime.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+                val customDateLabel = remember(selectedDate, zoneId) {
+                    formatIndonesianShortDate(
+                        selectedDate.atTime(LocalTime.NOON).atZone(zoneId).toInstant().toEpochMilli(),
+                        zoneId
+                    )
                 }
+                val timeLabel = remember(selectedTime) {
+                    selectedTime.format(FormTimeFormatter)
+                }
+                val isCustomDate = selectedDate != today && selectedDate != yesterday
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -553,32 +618,35 @@ fun TransactionFormSheet(
                     )
                     Row(
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1.05f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (selectedDate != today && selectedDate != yesterday) colors.primaryContainer
-                                else colors.canvasGradientMid
+                                if (isCustomDate) colors.primaryContainer else colors.secondarySurface
                             )
                             .border(
-                                width = 0.75.dp,
-                                color = if (selectedDate != today && selectedDate != yesterday) colors.primary else colors.cardBorderSubtle,
+                                width = if (isCustomDate) 1.dp else 0.75.dp,
+                                color = if (isCustomDate) colors.primaryBorder else colors.cardBorderSubtle,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .clickable { showDatePicker = true }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = if (selectedDate != today && selectedDate != yesterday) colors.primary else colors.textSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        if (isCustomDate) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Text(
-                            text = if (selectedDate != today && selectedDate != yesterday) customDateLabel else "Pilih Tgl",
-                            style = MaterialTheme.typography.labelMedium.tabularNums,
-                            color = if (selectedDate != today && selectedDate != yesterday) colors.primary else colors.textSecondary,
+                            text = if (isCustomDate) customDateLabel else "Pilih Tgl",
+                            style = MaterialTheme.typography.labelMedium.tabularNums.copy(
+                                fontWeight = if (isCustomDate) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (isCustomDate) colors.primary else colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -587,26 +655,28 @@ fun TransactionFormSheet(
                         modifier = Modifier
                             .weight(0.95f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(colors.canvasGradientMid)
+                            .background(colors.sheetSurface)
                             .border(
                                 width = 0.75.dp,
                                 color = colors.cardBorderSubtle,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .clickable { showTimePicker = true }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Schedule,
                             contentDescription = "Pilih jam",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(15.dp)
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = timeLabel,
-                            style = MaterialTheme.typography.labelMedium.tabularNums,
+                            style = MaterialTheme.typography.labelMedium.tabularNums.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
                             color = colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -616,43 +686,62 @@ fun TransactionFormSheet(
             }
 
             // Note field
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Catatan (opsional)") },
-                placeholder = { Text("Kopi pagi, bayar tagihan, transfer rutin...") },
-                maxLines = 2,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.primary,
-                    unfocusedBorderColor = colors.cardBorderSubtle,
-                    focusedContainerColor = colors.canvasGradientStart,
-                    unfocusedContainerColor = colors.canvasGradientStart
-                )
-            )
-
-            // WebP Receipt Photo section
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Foto Struk (WebP)",
+                    text = "Catatan (opsional)",
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.textSecondary
                 )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            text = "Kopi pagi, bayar tagihan, transfer rutin...",
+                            color = colors.textMuted
+                        )
+                    },
+                    maxLines = 2,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.cardBorderSubtle,
+                        focusedContainerColor = colors.secondarySurface,
+                        unfocusedContainerColor = colors.secondarySurface,
+                        cursorColor = colors.primary
+                    )
+                )
+            }
+
+            // WebP Receipt Photo section
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (receiptFileName != null) {
+                    Text(
+                        text = "Foto Struk (WebP)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textSecondary
+                    )
+                    val context = LocalContext.current
                     val file = remember(receiptFileName) {
                         mediaManager.resolveMediaFile(receiptFileName!!)
+                    }
+                    val receiptRequest = remember(file, context) {
+                        ImageRequest.Builder(context)
+                            .data(file)
+                            .size(1024)
+                            .build()
                     }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(150.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.canvasGradientMid)
-                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.secondarySurface)
+                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
                     ) {
                         AsyncImage(
-                            model = file,
+                            model = receiptRequest,
                             contentDescription = "Preview struk",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -669,9 +758,9 @@ fun TransactionFormSheet(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = colors.sheetSurface.copy(alpha = 0.90f),
+                                    containerColor = colors.sheetSurface.copy(alpha = 0.92f),
                                     contentColor = colors.textPrimary
                                 )
                             ) {
@@ -682,7 +771,7 @@ fun TransactionFormSheet(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(colors.sheetSurface.copy(alpha = 0.90f))
+                                    .background(colors.sheetSurface.copy(alpha = 0.92f))
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -697,42 +786,52 @@ fun TransactionFormSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.canvasGradientMid)
-                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.secondarySurface)
+                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
                             .clickable(enabled = !isImportingReceipt) {
                                 receiptPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isImportingReceipt) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
                                 color = colors.primary
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
                                 contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(22.dp)
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isImportingReceipt) "Mengompres ke WebP..." else "Foto Struk (WebP)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.primaryContainer)
+                                .border(1.dp, colors.primaryBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
-                                text = if (isImportingReceipt) "Mengompres ke WebP..." else "Lampirkan Foto Struk",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "Otomatis dikompres hemat ruang dalam format WebP",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
+                                text = "+ Tambah",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.primary
                             )
                         }
                     }
@@ -747,8 +846,9 @@ fun TransactionFormSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
+            // Full-width 52dp Royal Cobalt CTA button
             Button(
                 onClick = {
                     val epochMs = selectedDate.atTime(selectedTime).atZone(zoneId).toInstant().toEpochMilli()
@@ -783,7 +883,7 @@ fun TransactionFormSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primary,
                     contentColor = colors.onPrimary,
@@ -791,12 +891,6 @@ fun TransactionFormSheet(
                     disabledContentColor = colors.onPrimary.copy(alpha = 0.7f)
                 )
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (initialTransaction != null) "Simpan Perubahan" else "Simpan Transaksi",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
@@ -881,7 +975,8 @@ private fun AccountPickerRow(
     label: String,
     accounts: List<Account>,
     selectedAccountId: String,
-    state: SakuAppState,
+    balancesByAccountId: Map<String, Long>,
+    privacyBlur: Boolean,
     onSelect: (Account) -> Unit
 ) {
     val colors = SakuTheme.colors
@@ -899,44 +994,47 @@ private fun AccountPickerRow(
         ) {
             accounts.forEach { account ->
                 val selected = account.id == selectedAccountId
-                val accTint = Color(account.colorHex)
-                val balance = SakuStateCalculator.accountBalance(state, account.id)
+                val balance = balancesByAccountId[account.id] ?: 0L
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(
-                            if (selected) accTint.copy(alpha = 0.16f) else colors.canvasGradientMid
+                            if (selected) colors.primaryContainer else colors.secondarySurface
                         )
                         .border(
                             width = if (selected) 1.dp else 0.75.dp,
-                            color = if (selected) accTint else colors.cardBorderSubtle,
-                            shape = RoundedCornerShape(16.dp)
+                            color = if (selected) colors.primaryBorder else colors.cardBorderSubtle,
+                            shape = RoundedCornerShape(14.dp)
                         )
                         .clickable { onSelect(account) }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SakuTintedIconBadge(
                         iconKey = account.iconKey,
-                        tint = accTint,
-                        containerColor = accTint.copy(alpha = 0.14f),
-                        size = 28.dp
+                        tint = if (selected) colors.primary else colors.textSecondary,
+                        containerColor = if (selected) colors.primaryContainer else colors.sheetSurface,
+                        size = 32.dp,
+                        filled = selected
                     )
                     Column {
                         Text(
                             text = account.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.textPrimary
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (selected) colors.primary else colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = SakuStateCalculator.formatRupiah(
                                 amount = balance,
                                 compact = true,
-                                masked = state.preferences.privacyBlur
+                                masked = privacyBlur
                             ),
                             style = MaterialTheme.typography.labelSmall.tabularNums,
-                            color = colors.textSecondary
+                            color = colors.textSecondary,
+                            maxLines = 1
                         )
                     }
                 }
@@ -956,10 +1054,10 @@ private fun DateOptionPill(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) colors.primaryContainer else colors.canvasGradientMid)
+            .background(if (selected) colors.primaryContainer else colors.secondarySurface)
             .border(
-                width = 0.75.dp,
-                color = if (selected) colors.primary else colors.cardBorderSubtle,
+                width = if (selected) 1.dp else 0.75.dp,
+                color = if (selected) colors.primaryBorder else colors.cardBorderSubtle,
                 shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onClick)
@@ -968,14 +1066,16 @@ private fun DateOptionPill(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
             color = if (selected) colors.primary else colors.textSecondary,
             maxLines = 1
         )
     }
 }
 
-private object RupiahGroupingVisualTransformation : VisualTransformation {
+internal object RupiahGroupingVisualTransformation : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val digits = text.text
         val n = digits.length

@@ -23,6 +23,15 @@ set JAVA_EXE=java.exe
 %JAVA_EXE% -version >NUL 2>&1
 if "%ERRORLEVEL%" == "0" goto init
 
+if defined LOCALAPPDATA (
+    for /d %%D in ("%LOCALAPPDATA%\Android\jdk17\jdk-*") do (
+        if exist "%%~D\bin\java.exe" (
+            set "JAVA_HOME=%%~D"
+            goto findJavaFromJavaHome
+        )
+    )
+)
+
 echo.
 echo ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH.
 echo.

@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,10 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.saku.v2.data.MediaManagerContract
 import com.saku.v2.data.model.SakuAppState
 import com.saku.v2.data.model.SakuStateCalculator
@@ -65,7 +66,6 @@ import com.saku.v2.ui.components.SakuTintedIconBadge
 import com.saku.v2.ui.components.formatIndonesianTime
 import com.saku.v2.ui.components.formatMonthYear
 import com.saku.v2.ui.components.formatRelativeDateHeader
-import com.saku.v2.ui.components.liftAccentForTheme
 import com.saku.v2.ui.components.resolveTxDisplayMeta
 import com.saku.v2.ui.liquidglass.LiquidGlassButton
 import com.saku.v2.ui.liquidglass.LiquidGlassCard
@@ -77,6 +77,13 @@ import java.time.YearMonth
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
+private val TransactionTypeFilterOptions: List<Pair<TransactionType?, String>> = listOf(
+    null to "Semua",
+    TransactionType.EXPENSE to "Keluar",
+    TransactionType.INCOME to "Masuk",
+    TransactionType.TRANSFER to "Pindah"
+)
+
 @Composable
 fun TransaksiScreen(
     state: SakuAppState,
@@ -86,6 +93,7 @@ fun TransaksiScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = SakuTheme.colors
+    val context = LocalContext.current
     val privacyBlur = state.preferences.privacyBlur
     val zoneId = remember { ZoneId.systemDefault() }
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -100,16 +108,15 @@ fun TransaksiScreen(
     val categoriesById = remember(state.categories) { state.categories.associateBy { it.id } }
     val goalsById = remember(state.savingsGoals) { state.savingsGoals.associateBy { it.id } }
 
-    val monthIncome = remember(state, selectedMonth) {
-        SakuStateCalculator.monthlyIncome(state, selectedMonth, zoneId)
+    val monthlySummary = remember(state, selectedMonth, zoneId) {
+        SakuStateCalculator.computeMonthlySummary(state, selectedMonth, zoneId)
     }
-    val monthExpense = remember(state, selectedMonth) {
-        SakuStateCalculator.monthlyExpense(state, selectedMonth, zoneId)
-    }
+    val monthIncome = monthlySummary.income
+    val monthExpense = monthlySummary.expense
     val netMonth = monthIncome - monthExpense
 
-    val topSpendingCategories = remember(state, selectedMonth, categoriesById) {
-        SakuStateCalculator.categorySpending(state, selectedMonth, zoneId)
+    val topSpendingCategories = remember(monthlySummary, categoriesById) {
+        monthlySummary.categorySpending
             .entries
             .sortedByDescending { it.value }
             .take(4)
@@ -177,8 +184,8 @@ fun TransaksiScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header + "+ Catat" pill button
-        item(key = "header") {
+        // Header + Royal Cobalt "+ Catat" pill button
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -194,7 +201,8 @@ fun TransaksiScreen(
 
                 LiquidGlassButton(
                     onClick = { onOpenNewTransaction(TransactionType.EXPENSE) },
-                    isPrimary = true
+                    isPrimary = true,
+                    modifier = Modifier.height(42.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -212,10 +220,10 @@ fun TransaksiScreen(
         }
 
         // Month switcher
-        item(key = "month_switcher") {
+        item(key = "month_switcher", contentType = "month_switcher") {
             LiquidGlassCard(
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
@@ -234,7 +242,9 @@ fun TransaksiScreen(
                     }
                     Text(
                         text = formatMonthYear(selectedMonth),
-                        style = MaterialTheme.typography.titleMedium.tabularNums,
+                        style = MaterialTheme.typography.titleMedium.tabularNums.copy(
+                            fontWeight = FontWeight.SemiBold
+                        ),
                         color = colors.textPrimary
                     )
                     IconButton(onClick = { selectedMonth = selectedMonth.plusMonths(1) }) {
@@ -249,7 +259,7 @@ fun TransaksiScreen(
         }
 
         // Search + Filter Chips
-        item(key = "search_filters") {
+        item(key = "search_filters", contentType = "search_filters") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -259,9 +269,11 @@ fun TransaksiScreen(
                         .padding(horizontal = 20.dp),
                     placeholder = {
                         Text(
-                            text = "Cari catatan...",
+                            text = "Cari catatan, kategori, atau akun...",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textMuted
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     leadingIcon = {
@@ -283,23 +295,14 @@ fun TransaksiScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
                         unfocusedBorderColor = colors.cardBorderSubtle,
-                        focusedContainerColor = colors.glassSurfaceFallback,
-                        unfocusedContainerColor = colors.glassSurfaceFallback
+                        focusedContainerColor = colors.secondarySurface,
+                        unfocusedContainerColor = colors.secondarySurface
                     )
                 )
-
-                val typeOptions = remember {
-                    listOf(
-                        null to "Semua",
-                        TransactionType.EXPENSE to "Keluar",
-                        TransactionType.INCOME to "Masuk",
-                        TransactionType.TRANSFER to "Pindah"
-                    )
-                }
 
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -307,7 +310,11 @@ fun TransaksiScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(typeOptions, key = { (typeVal, _) -> typeVal?.name ?: "ALL" }) { (typeVal, label) ->
+                    items(
+                        items = TransactionTypeFilterOptions,
+                        key = { (typeVal, _) -> typeVal?.name ?: "ALL" },
+                        contentType = { "type_filter" }
+                    ) { (typeVal, label) ->
                         FilterPill(
                             label = label,
                             selected = selectedTypeFilter == typeVal,
@@ -315,19 +322,20 @@ fun TransaksiScreen(
                         )
                     }
 
-                    item(key = "account_filter") {
+                    item(key = "account_filter", contentType = "account_filter") {
                         Box {
                             val selectedAccountName = selectedAccountIdFilter?.let { accountsById[it]?.name }
+                            val isSelected = selectedAccountIdFilter != null
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
-                                        if (selectedAccountIdFilter != null) colors.primaryContainer
-                                        else colors.glassSurfaceFallback
+                                        if (isSelected) colors.primaryContainer
+                                        else colors.sheetSurface
                                     )
                                     .border(
-                                        width = 0.75.dp,
-                                        color = if (selectedAccountIdFilter != null) colors.primary else colors.cardBorderSubtle,
+                                        width = if (isSelected) 1.dp else 0.75.dp,
+                                        color = if (isSelected) colors.primaryBorder else colors.cardBorderSubtle,
                                         shape = RoundedCornerShape(999.dp)
                                     )
                                     .clickable { showAccountMenu = true }
@@ -337,14 +345,16 @@ fun TransaksiScreen(
                             ) {
                                 Text(
                                     text = selectedAccountName ?: "Akun",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selectedAccountIdFilter != null) colors.primary else colors.textSecondary,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) colors.primary else colors.textSecondary,
                                     maxLines = 1
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.ArrowDropDown,
                                     contentDescription = "Filter akun",
-                                    tint = if (selectedAccountIdFilter != null) colors.primary else colors.textSecondary,
+                                    tint = if (isSelected) colors.primary else colors.textSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -382,7 +392,7 @@ fun TransaksiScreen(
         }
 
         // Monthly Cashflow & Budget Breakdown Card
-        item(key = "monthly_breakdown") {
+        item(key = "monthly_breakdown", contentType = "monthly_breakdown") {
             LiquidGlassCard(
                 shape = RoundedCornerShape(24.dp),
                 contentPadding = PaddingValues(18.dp),
@@ -392,7 +402,7 @@ fun TransaksiScreen(
             ) {
                 Text(
                     text = "Ringkasan Cashflow & Budget",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary
                 )
 
@@ -419,8 +429,9 @@ fun TransaksiScreen(
                     CashflowSummaryCol(
                         label = "Selisih",
                         amount = netMonth,
-                        tint = if (netMonth >= 0L) colors.primary else colors.expense,
+                        tint = if (netMonth >= 0L) colors.textPrimary else colors.expense,
                         masked = privacyBlur,
+                        prefix = if (netMonth > 0L) "+" else "",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -437,7 +448,8 @@ fun TransaksiScreen(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "Pemakaian Budget Bulanan",
@@ -446,8 +458,10 @@ fun TransaksiScreen(
                         )
                         Text(
                             text = "$pct% \u2022 ${SakuStateCalculator.formatRupiah(monthlyBudget, compact = true, masked = privacyBlur)}",
-                            style = MaterialTheme.typography.labelMedium.tabularNums,
-                            color = barColor
+                            style = MaterialTheme.typography.labelMedium.tabularNums.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = colors.textPrimary
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -456,7 +470,7 @@ fun TransaksiScreen(
                             .fillMaxWidth()
                             .height(7.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(colors.cardBorderSubtle)
+                            .background(colors.secondarySurface)
                     ) {
                         Box(
                             modifier = Modifier
@@ -477,9 +491,9 @@ fun TransaksiScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.textSecondary
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         topSpendingCategories.forEach { (category, spent) ->
                             val catColor = Color(category.colorHex)
                             val limit = category.monthlyLimit
@@ -488,61 +502,70 @@ fun TransaksiScreen(
                             } else {
                                 if (monthExpense > 0L) (spent.toFloat() / monthExpense.toFloat()) else 0f
                             }
-                            val fillColor = when {
-                                limit != null && ratio >= 1f -> colors.expense
-                                limit != null && ratio >= 0.8f -> colors.warning
-                                else -> liftAccentForTheme(catColor, colors.isDark)
+                            val fillColor = if (limit != null && ratio >= 1f) colors.expense else catColor
+                            val limitSuffix = if (limit != null && limit > 0L) {
+                                " / ${SakuStateCalculator.formatRupiah(limit, compact = true, masked = privacyBlur)}"
+                            } else {
+                                ""
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SakuTintedIconBadge(
+                                    iconKey = category.iconKey,
+                                    tint = catColor,
+                                    containerColor = catColor.copy(alpha = 0.14f),
+                                    size = 36.dp,
+                                    filled = true
+                                )
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        SakuTintedIconBadge(
-                                            iconKey = category.iconKey,
-                                            tint = catColor,
-                                            containerColor = catColor.copy(alpha = 0.14f),
-                                            size = 26.dp
-                                        )
                                         Text(
                                             text = category.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = colors.textPrimary
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp)
+                                        )
+                                        Text(
+                                            text = "${SakuStateCalculator.formatRupiah(spent, compact = true, masked = privacyBlur)}$limitSuffix",
+                                            style = MaterialTheme.typography.labelMedium.tabularNums,
+                                            color = if (limit != null && ratio >= 1f) colors.expense else colors.textSecondary,
+                                            maxLines = 1
                                         )
                                     }
 
-                                    val limitSuffix = if (limit != null && limit > 0L) {
-                                        " / ${SakuStateCalculator.formatRupiah(limit, compact = true, masked = privacyBlur)}"
-                                    } else {
-                                        ""
-                                    }
-                                    Text(
-                                        text = "${SakuStateCalculator.formatRupiah(spent, compact = true, masked = privacyBlur)}$limitSuffix",
-                                        style = MaterialTheme.typography.labelMedium.tabularNums,
-                                        color = if (limit != null && ratio >= 1f) colors.expense else colors.textPrimary
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(colors.cardBorderSubtle)
-                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(ratio.coerceIn(0f, 1f))
-                                            .fillMaxHeight()
+                                            .fillMaxWidth()
+                                            .height(5.dp)
                                             .clip(RoundedCornerShape(999.dp))
-                                            .background(fillColor)
-                                    )
+                                            .background(colors.secondarySurface)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(fillColor)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -553,7 +576,7 @@ fun TransaksiScreen(
 
         // Date-grouped Transactions List
         if (groupedByDate.isEmpty()) {
-            item(key = "empty_state") {
+            item(key = "empty_state", contentType = "empty_state") {
                 LiquidGlassCard(
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
@@ -576,7 +599,7 @@ fun TransaksiScreen(
             }
         } else {
             groupedByDate.forEach { (date, dayTransactions) ->
-                item(key = "group_$date") {
+                item(key = "group_$date", contentType = "date_group") {
                     Column(
                         modifier = Modifier.padding(horizontal = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -590,13 +613,15 @@ fun TransaksiScreen(
                         ) {
                             Text(
                                 text = formatRelativeDateHeader(date, today),
-                                style = MaterialTheme.typography.labelLarge.tabularNums,
-                                color = colors.textSecondary
+                                style = MaterialTheme.typography.titleSmall.tabularNums.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = colors.textPrimary
                             )
                             Text(
                                 text = "${dayTransactions.size} transaksi",
                                 style = MaterialTheme.typography.labelSmall.tabularNums,
-                                color = colors.textMuted
+                                color = colors.textSecondary
                             )
                         }
 
@@ -606,13 +631,15 @@ fun TransaksiScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             dayTransactions.forEachIndexed { index, tx ->
-                                val meta = resolveTxDisplayMeta(
-                                    tx = tx,
-                                    accountsById = accountsById,
-                                    categoriesById = categoriesById,
-                                    goalsById = goalsById,
-                                    colors = colors
-                                )
+                                val meta = remember(tx, accountsById, categoriesById, goalsById, colors) {
+                                    resolveTxDisplayMeta(
+                                        tx = tx,
+                                        accountsById = accountsById,
+                                        categoriesById = categoriesById,
+                                        goalsById = goalsById,
+                                        colors = colors
+                                    )
+                                }
 
                                 Row(
                                     modifier = Modifier
@@ -627,12 +654,13 @@ fun TransaksiScreen(
                                         iconKey = meta.iconKey,
                                         tint = meta.tint,
                                         containerColor = meta.containerColor,
-                                        size = 40.dp
+                                        size = 40.dp,
+                                        filled = true
                                     )
 
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
                                             text = meta.title,
@@ -648,38 +676,20 @@ fun TransaksiScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (meta.linkedGoalName != null) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(colors.incomeContainer)
-                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Savings,
-                                                    contentDescription = null,
-                                                    tint = colors.income,
-                                                    modifier = Modifier.size(11.dp)
-                                                )
-                                                Text(
-                                                    text = meta.linkedGoalName,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = colors.income,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
                                     }
 
                                     if (!tx.receiptFileName.isNullOrBlank()) {
                                         val thumbFile = remember(tx.receiptFileName) {
                                             mediaManager.resolveMediaFile(tx.receiptFileName)
                                         }
+                                        val thumbRequest = remember(thumbFile, context) {
+                                            ImageRequest.Builder(context)
+                                                .data(thumbFile)
+                                                .size(120)
+                                                .build()
+                                        }
                                         AsyncImage(
-                                            model = thumbFile,
+                                            model = thumbRequest,
                                             contentDescription = "Struk",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -699,7 +709,9 @@ fun TransaksiScreen(
                                         )
                                         Text(
                                             text = if (privacyBlur) formatted else "${meta.amountPrefix}$formatted",
-                                            style = MaterialTheme.typography.titleSmall.tabularNums,
+                                            style = MaterialTheme.typography.titleSmall.tabularNums.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
                                             color = if (privacyBlur) colors.textPrimary else meta.amountColor
                                         )
                                         Text(
@@ -732,18 +744,20 @@ private fun FilterPill(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) colors.primaryContainer else colors.glassSurfaceFallback)
+            .background(if (selected) colors.primaryContainer else colors.sheetSurface)
             .border(
-                width = 0.75.dp,
-                color = if (selected) colors.primary else colors.cardBorderSubtle,
+                width = if (selected) 1.dp else 0.75.dp,
+                color = if (selected) colors.primaryBorder else colors.cardBorderSubtle,
                 shape = RoundedCornerShape(999.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
             color = if (selected) colors.primary else colors.textSecondary,
             maxLines = 1
         )
@@ -756,14 +770,21 @@ private fun CashflowSummaryCol(
     amount: Long,
     tint: Color,
     masked: Boolean,
+    prefix: String = "",
     modifier: Modifier = Modifier
 ) {
     val colors = SakuTheme.colors
+    val formatted = SakuStateCalculator.formatRupiah(
+        amount = amount,
+        compact = true,
+        masked = masked
+    )
+    val displayText = if (masked || prefix.isEmpty()) formatted else "$prefix$formatted"
+
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(colors.sheetSurface.copy(alpha = if (colors.isDark) 0.48f else 0.70f))
-            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
+            .background(colors.secondarySurface)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -773,12 +794,10 @@ private fun CashflowSummaryCol(
             color = colors.textSecondary
         )
         Text(
-            text = SakuStateCalculator.formatRupiah(
-                amount = amount,
-                compact = true,
-                masked = masked
+            text = displayText,
+            style = MaterialTheme.typography.titleSmall.tabularNums.copy(
+                fontWeight = FontWeight.Bold
             ),
-            style = MaterialTheme.typography.titleSmall.tabularNums,
             color = if (masked) colors.textPrimary else tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

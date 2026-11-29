@@ -92,7 +92,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            SakuTheme(themeMode = state.preferences.themeMode) {
+            SakuTheme(
+                themeMode = state.preferences.themeMode,
+                accentColorHex = state.preferences.accentColorHex
+            ) {
                 MainScreen(
                     viewModel = viewModel,
                     externalOpenQuickAddToken = externalQuickAddToken,

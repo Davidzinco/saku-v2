@@ -1,6 +1,6 @@
 /*
  * Copyright 2025 Kyant
- * Adapted for Saku V2 (Mineral Alabaster / Smoked Obsidian editorial palette & API fallbacks).
+ * Adapted for Saku V2.2 (Editorial Neo-Bank • Royal Cobalt Light & Pure OLED Black).
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -27,8 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tanh
 
+internal val LiquidButtonShape: Shape = Capsule()
+
 @Composable
 fun LiquidButton(
     onClick: () -> Unit,
@@ -60,6 +63,8 @@ fun LiquidButton(
     isInteractive: Boolean = true,
     tint: Color = Color.Unspecified,
     surfaceColor: Color = Color.Unspecified,
+    shape: Shape = LiquidButtonShape,
+    useLiveBackdrop: Boolean = false,
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = SakuTheme.colors
@@ -68,99 +73,130 @@ fun LiquidButton(
         InteractiveHighlight(animationScope = animationScope)
     }
 
-    val shape = remember { Capsule() }
-    val useBackdrop = backdrop != null && isRenderEffectSupported()
-    val useLens = isRuntimeShaderSupported()
+    val useBackdrop = useLiveBackdrop && backdrop != null && isRenderEffectSupported()
+    val borderModifier = if (!tint.isSpecified) {
+        Modifier.border(width = 1.dp, color = colors.cardBorderSubtle, shape = shape)
+    } else {
+        Modifier
+    }
 
     val surfaceModifier = if (useBackdrop) {
-        Modifier.drawBackdrop(
-            backdrop = backdrop,
-            shape = { shape },
-            effects = {
-                vibrancy()
-                blur(4f.dp.toPx())
-                if (useLens) {
-                    lens(10f.dp.toPx(), 20f.dp.toPx())
-                }
-            },
-            highlight = {
-                Highlight(
-                    width = 0.6.dp,
-                    alpha = if (colors.isDark) 0.25f else 0.7f
-                )
-            },
-            shadow = {
-                Shadow(
-                    radius = 12.dp,
-                    color = Color.Black.copy(alpha = if (colors.isDark) 0.22f else 0.06f)
-                )
-            },
-            layerBlock = if (isInteractive && enabled) {
-                {
-                    val width = size.width
-                    val height = size.height
-                    val progress = interactiveHighlight.pressProgress
-                    val scale = lerp(1f, 1f + 4f.dp.toPx() / size.height, progress)
+        val useLens = isRuntimeShaderSupported()
+        Modifier
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    blur(4f.dp.toPx())
+                    if (useLens) {
+                        lens(10f.dp.toPx(), 20f.dp.toPx())
+                    }
+                },
+                highlight = {
+                    Highlight(
+                        width = 0.6.dp,
+                        alpha = if (colors.isDark) 0.16f else 0.7f
+                    )
+                },
+                shadow = {
+                    Shadow(
+                        radius = 10.dp,
+                        color = Color.Black.copy(alpha = if (colors.isDark) 0f else 0.04f)
+                    )
+                },
+                layerBlock = if (isInteractive && enabled) {
+                    {
+                        val width = size.width
+                        val height = size.height
+                        val progress = interactiveHighlight.pressProgress
+                        val scale = lerp(1f, 1f + 4f.dp.toPx() / height.coerceAtLeast(1f), progress)
 
-                    val maxOffset = size.minDimension
+                        val maxOffset = size.minDimension.coerceAtLeast(1f)
+                        val initialDerivative = 0.05f
+                        val offset = interactiveHighlight.offset
+                        translationX = maxOffset * tanh(initialDerivative * offset.x / maxOffset)
+                        translationY = maxOffset * tanh(initialDerivative * offset.y / maxOffset)
+
+                        val maxDragScale = 4f.dp.toPx() / height.coerceAtLeast(1f)
+                        val offsetAngle = atan2(offset.y, offset.x)
+                        scaleX = scale +
+                            maxDragScale * abs(cos(offsetAngle) * offset.x / size.maxDimension.coerceAtLeast(1f)) *
+                            (width / height.coerceAtLeast(1f)).fastCoerceAtMost(1f)
+                        scaleY = scale +
+                            maxDragScale * abs(sin(offsetAngle) * offset.y / size.maxDimension.coerceAtLeast(1f)) *
+                            (height / width.coerceAtLeast(1f)).fastCoerceAtMost(1f)
+                    }
+                } else {
+                    null
+                },
+                onDrawSurface = {
+                    if (tint.isSpecified) {
+                        drawRect(tint, blendMode = BlendMode.Hue)
+                        drawRect(tint.copy(alpha = 0.90f))
+                    }
+                    if (surfaceColor.isSpecified) {
+                        drawRect(surfaceColor)
+                    } else if (!tint.isSpecified) {
+                        drawRect(if (useLens) colors.glassSurface else colors.glassSurfaceFallback)
+                    }
+                }
+            )
+            .then(borderModifier)
+    } else {
+        val fill = when {
+            tint.isSpecified -> tint
+            surfaceColor.isSpecified -> surfaceColor
+            else -> colors.secondarySurface
+        }
+        val pressPhysicsModifier = if (isInteractive && enabled) {
+            Modifier.graphicsLayer {
+                val progress = interactiveHighlight.pressProgress
+                if (progress > 0.001f) {
+                    val width = size.width
+                    val height = size.height.coerceAtLeast(1f)
+                    val scale = lerp(1f, 1f + 4f.dp.toPx() / height, progress)
+
+                    val maxOffset = size.minDimension.coerceAtLeast(1f)
                     val initialDerivative = 0.05f
                     val offset = interactiveHighlight.offset
                     translationX = maxOffset * tanh(initialDerivative * offset.x / maxOffset)
                     translationY = maxOffset * tanh(initialDerivative * offset.y / maxOffset)
 
-                    val maxDragScale = 4f.dp.toPx() / size.height
+                    val maxDragScale = 4f.dp.toPx() / height
                     val offsetAngle = atan2(offset.y, offset.x)
+                    val maxDim = size.maxDimension.coerceAtLeast(1f)
                     scaleX = scale +
-                        maxDragScale * abs(cos(offsetAngle) * offset.x / size.maxDimension) *
+                        maxDragScale * abs(cos(offsetAngle) * offset.x / maxDim) *
                         (width / height).fastCoerceAtMost(1f)
                     scaleY = scale +
-                        maxDragScale * abs(sin(offsetAngle) * offset.y / size.maxDimension) *
-                        (height / width).fastCoerceAtMost(1f)
-                }
-            } else {
-                null
-            },
-            onDrawSurface = {
-                if (tint.isSpecified) {
-                    drawRect(tint, blendMode = BlendMode.Hue)
-                    drawRect(tint.copy(alpha = 0.78f))
-                }
-                if (surfaceColor.isSpecified) {
-                    drawRect(surfaceColor)
-                } else if (!tint.isSpecified) {
-                    drawRect(if (useLens) colors.glassSurface else colors.glassSurfaceFallback)
+                        maxDragScale * abs(sin(offsetAngle) * offset.y / maxDim) *
+                        (height / width.coerceAtLeast(1f)).fastCoerceAtMost(1f)
                 }
             }
-        )
-    } else {
-        val fallbackFill = when {
-            tint.isSpecified -> tint
-            surfaceColor.isSpecified -> surfaceColor
-            else -> colors.glassSurfaceFallback
+        } else {
+            Modifier
         }
-        Modifier
+        pressPhysicsModifier
             .clip(shape)
-            .background(fallbackFill)
-            .border(
-                width = 0.75.dp,
-                brush = Brush.verticalGradient(listOf(colors.glassTopRim, colors.glassBottomHairline)),
-                shape = shape
-            )
+            .background(fill)
+            .then(borderModifier)
     }
 
     Row(
         modifier
             .alpha(if (enabled) 1f else 0.48f)
             .then(surfaceModifier)
+            .clip(shape)
             .clickable(
                 enabled = enabled,
                 interactionSource = null,
-                indication = if (isInteractive && useBackdrop) null else LocalIndication.current,
+                indication = if (isInteractive) null else LocalIndication.current,
                 role = Role.Button,
                 onClick = onClick
             )
             .then(
-                if (isInteractive && enabled && useBackdrop) {
+                if (isInteractive && enabled) {
                     Modifier
                         .then(interactiveHighlight.modifier)
                         .then(interactiveHighlight.gestureModifier)

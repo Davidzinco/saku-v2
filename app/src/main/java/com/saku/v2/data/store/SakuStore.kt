@@ -45,7 +45,7 @@ class SakuStore(
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
-    private val _state = MutableStateFlow(SakuSeedData.createDefaultState())
+    private val _state = MutableStateFlow(SakuAppState())
     val state: StateFlow<SakuAppState> = _state.asStateFlow()
 
     private val _isLoaded = MutableStateFlow(false)
@@ -62,21 +62,20 @@ class SakuStore(
     private suspend fun ensureLoadedLocked() {
         mutex.withLock {
             if (initialized) return
-            val prefs = withContext(ioDispatcher) {
-                context.sakuDataStore.data.first()
+            val rawJson = withContext(ioDispatcher) {
+                context.sakuDataStore.data.first()[KEY_STATE_JSON]
             }
-            val rawJson = prefs[KEY_STATE_JSON]
             val loaded = if (rawJson.isNullOrBlank()) {
                 val seed = SakuSeedData.createDefaultState()
                 persistLocked(seed)
                 seed
             } else {
-                runCatching { json.decodeFromString<SakuAppState>(rawJson) }
-                    .getOrElse {
-                        val fallback = SakuSeedData.createDefaultState()
-                        persistLocked(fallback)
-                        fallback
-                    }
+                val decoded = withContext(ioDispatcher) {
+                    runCatching { json.decodeFromString<SakuAppState>(rawJson) }.getOrNull()
+                }
+                decoded ?: SakuSeedData.createDefaultState().also { fallback ->
+                    persistLocked(fallback)
+                }
             }
             _state.value = loaded
             initialized = true
@@ -119,8 +118,8 @@ class SakuStore(
     }
 
     private suspend fun persistLocked(newState: SakuAppState) {
-        val encoded = json.encodeToString(SakuAppState.serializer(), newState)
         withContext(ioDispatcher) {
+            val encoded = json.encodeToString(SakuAppState.serializer(), newState)
             context.sakuDataStore.edit { prefs ->
                 prefs[KEY_STATE_JSON] = encoded
             }

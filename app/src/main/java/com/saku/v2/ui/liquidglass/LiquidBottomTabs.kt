@@ -34,9 +34,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -44,13 +46,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,13 +78,17 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import com.saku.v2.ui.theme.SakuTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
 
+private val DockCapsuleShape = Capsule()
+
 internal val LocalLiquidBottomTabScale = staticCompositionLocalOf { { 1f } }
+internal val LocalLiquidBottomTabInteractive = staticCompositionLocalOf { true }
 
 @Composable
 fun RowScope.LiquidBottomTab(
@@ -90,15 +97,21 @@ fun RowScope.LiquidBottomTab(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scale = LocalLiquidBottomTabScale.current
+    val interactive = LocalLiquidBottomTabInteractive.current
+    val clickModifier = if (interactive) {
+        Modifier.clickable(
+            interactionSource = null,
+            indication = null,
+            role = Role.Tab,
+            onClick = onClick
+        )
+    } else {
+        Modifier
+    }
     Column(
         modifier
-            .clip(Capsule())
-            .clickable(
-                interactionSource = null,
-                indication = null,
-                role = Role.Tab,
-                onClick = onClick
-            )
+            .clip(DockCapsuleShape)
+            .then(clickModifier)
             .fillMaxHeight()
             .weight(1f)
             .graphicsLayer {
@@ -126,7 +139,28 @@ fun LiquidBottomTabs(
     val useRenderEffect = isRenderEffectSupported()
     val useLens = isRuntimeShaderSupported()
     val containerColor = if (useLens) colors.glassSurface else colors.glassSurfaceFallback
-    val capsuleShape = remember { Capsule() }
+    val capsuleShape = DockCapsuleShape
+    val accentColorFilter = remember(accentColor) {
+        ColorFilter.tint(accentColor)
+    }
+    val dockHighlight = remember(colors.isDark) {
+        Highlight(
+            width = 0.75.dp,
+            alpha = if (colors.isDark) 0.14f else 0.75f
+        )
+    }
+    val dockShadow = remember(colors.isDark) {
+        Shadow(
+            radius = 18.dp,
+            color = Color.Black.copy(alpha = if (colors.isDark) 0f else 0.06f)
+        )
+    }
+    val tabsTintColor = remember(colors.primaryContainer, colors.isDark) {
+        colors.primaryContainer.copy(alpha = if (colors.isDark) 0.55f else 0.85f)
+    }
+    val pillBorderColor = remember(colors.primaryBorder, colors.isDark) {
+        colors.primaryBorder.copy(alpha = if (colors.isDark) 0.70f else 0.85f)
+    }
 
     val tabsBackdrop = rememberLayerBackdrop()
 
@@ -151,11 +185,15 @@ fun LiquidBottomTabs(
         }
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+        val haptic = LocalHapticFeedback.current
         val animationScope = rememberCoroutineScope()
         val latestSelectedTabIndex by rememberUpdatedState(selectedTabIndex)
         val latestOnTabSelected by rememberUpdatedState(onTabSelected)
         val latestTabWidth by rememberUpdatedState(tabWidth)
         val latestIsLtr by rememberUpdatedState(isLtr)
+        val horizontalInsetPx = with(density) { 4.dp.toPx() }
+        val maxElasticOffsetPx = with(density) { 120.dp.toPx() }
+        var isUserInteracting by remember { mutableStateOf(false) }
 
         val dampedDragAnimation = remember(animationScope, tabsCount) {
             DampedDragAnimation(
@@ -171,11 +209,12 @@ fun LiquidBottomTabs(
             )
         }
 
-        // Sync external tab selection changes (taps on tabs or HorizontalPager swipes) to the glass pill
+        // Sync external tab selection changes (HorizontalPager swipes or programmatic nav) to the glass pill
         LaunchedEffect(dampedDragAnimation) {
             snapshotFlow { latestSelectedTabIndex() }
                 .distinctUntilChanged()
                 .collectLatest { index ->
+                    if (isUserInteracting) return@collectLatest
                     val clamped = index.fastCoerceIn(0, (tabsCount - 1).coerceAtLeast(0))
                     if (abs(dampedDragAnimation.targetValue - clamped.toFloat()) > 0.01f) {
                         dampedDragAnimation.animateToValue(clamped.toFloat())
@@ -196,20 +235,48 @@ fun LiquidBottomTabs(
             )
         }
 
-        // Intercept horizontal drag gestures on Initial pass so the glass pill can be scrubbed
-        // across the dock while unconsumed taps pass cleanly through to LiquidBottomTab.clickable.
+        // Unified V1-style Hold-and-Slide + Tap gesture on the floating dock:
+        // - Pressing down immediately inflates the liquid glass lens droplet with chromatic aberration
+        // - Holding (>= 110ms) or sliding horizontally tracks the finger 1:1 across tabs with haptic ticks
+        // - Releasing smoothly snaps the droplet to the chosen tab and activates it
         val dockScrubModifier = Modifier.pointerInput(tabsCount) {
+            fun xToTabFloat(x: Float): Float {
+                val maxVal = (tabsCount - 1).coerceAtLeast(0).toFloat()
+                val width = latestTabWidth.coerceAtLeast(1f)
+                val innerX = (x - horizontalInsetPx).coerceIn(0f, width * tabsCount)
+                val raw = (innerX / width) - 0.5f
+                return (if (latestIsLtr) raw else maxVal - raw).fastCoerceIn(0f, maxVal)
+            }
+
             awaitEachGesture {
                 val down = awaitFirstDown(
                     requireUnconsumed = false,
                     pass = PointerEventPass.Initial
                 )
                 val activePointer = down.id
-                var dragStarted = false
-                var finishedCleanly = false
-                val slop = viewConfiguration.touchSlop
+                val maxIdx = (tabsCount - 1).coerceAtLeast(0)
+                val touchSlop = viewConfiguration.touchSlop
                 var totalDx = 0f
-                var totalDy = 0f
+                var isHoldingOrSliding = false
+                var finishedCleanly = false
+                var currentPointerPos = down.position
+                var lastHoveredIndex = latestSelectedTabIndex().fastCoerceIn(0, maxIdx)
+
+                isUserInteracting = true
+                dampedDragAnimation.press()
+                interactiveHighlight.startHighlight(down.position)
+
+                val holdJob = animationScope.launch {
+                    delay(110L)
+                    if (isUserInteracting && !isHoldingOrSliding) {
+                        isHoldingOrSliding = true
+                        val targetFloat = xToTabFloat(currentPointerPos.x)
+                        val hovered = targetFloat.fastRoundToInt().fastCoerceIn(0, maxIdx)
+                        lastHoveredIndex = hovered
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        dampedDragAnimation.updateValue(targetFloat)
+                    }
+                }
 
                 try {
                     while (true) {
@@ -217,65 +284,68 @@ fun LiquidBottomTabs(
                         val change = event.changes.fastFirstOrNull { it.id == activePointer } ?: break
 
                         if (!change.pressed) {
-                            if (dragStarted) {
-                                change.consume()
-                                val maxIdx = (tabsCount - 1).coerceAtLeast(0)
-                                val targetIndex = dampedDragAnimation.targetValue
-                                    .fastRoundToInt()
-                                    .fastCoerceIn(0, maxIdx)
-                                dampedDragAnimation.animateToValue(targetIndex.toFloat())
-                                interactiveHighlight.endHighlight()
-                                animationScope.launch {
-                                    offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
-                                }
-                                if (targetIndex != latestSelectedTabIndex()) {
-                                    latestOnTabSelected(targetIndex)
-                                }
-                                finishedCleanly = true
+                            holdJob.cancel()
+                            change.consume()
+                            val releaseFloat = if (isHoldingOrSliding) {
+                                xToTabFloat(change.position.x)
+                            } else {
+                                xToTabFloat(down.position.x)
                             }
+                            val targetIndex = releaseFloat.fastRoundToInt().fastCoerceIn(0, maxIdx)
+                            dampedDragAnimation.updateValue(targetIndex.toFloat())
+                            dampedDragAnimation.release()
+                            interactiveHighlight.endHighlight()
+                            animationScope.launch {
+                                offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
+                            }
+                            isUserInteracting = false
+                            if (targetIndex != latestSelectedTabIndex()) {
+                                latestOnTabSelected(targetIndex)
+                            }
+                            finishedCleanly = true
                             break
                         }
 
                         val delta = change.position - change.previousPosition
-                        if (!dragStarted) {
-                            totalDx += delta.x
-                            totalDy += delta.y
-                            if (abs(totalDx) > slop && abs(totalDx) > abs(totalDy)) {
-                                dragStarted = true
-                                change.consume()
-                                dampedDragAnimation.press()
-                                interactiveHighlight.startHighlight(down.position)
-                                val maxVal = (tabsCount - 1).coerceAtLeast(0).toFloat()
-                                val step = totalDx / latestTabWidth.coerceAtLeast(1f) *
-                                    if (latestIsLtr) 1f else -1f
-                                dampedDragAnimation.updateValue(
-                                    (dampedDragAnimation.targetValue + step).fastCoerceIn(0f, maxVal)
-                                )
-                                animationScope.launch {
-                                    offsetAnimation.snapTo(offsetAnimation.value + totalDx)
-                                }
-                            }
-                        } else {
+                        currentPointerPos = change.position
+                        totalDx += delta.x
+
+                        if (!isHoldingOrSliding && abs(totalDx) > touchSlop * 0.45f) {
+                            holdJob.cancel()
+                            isHoldingOrSliding = true
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+
+                        if (isHoldingOrSliding) {
                             change.consume()
-                            val maxVal = (tabsCount - 1).coerceAtLeast(0).toFloat()
-                            val step = delta.x / latestTabWidth.coerceAtLeast(1f) *
-                                if (latestIsLtr) 1f else -1f
-                            dampedDragAnimation.updateValue(
-                                (dampedDragAnimation.targetValue + step).fastCoerceIn(0f, maxVal)
-                            )
+                            val fingerTabFloat = xToTabFloat(change.position.x)
+                            dampedDragAnimation.updateValue(fingerTabFloat)
                             interactiveHighlight.updateHighlight(change.position)
+
+                            val hovered = fingerTabFloat.fastRoundToInt().fastCoerceIn(0, maxIdx)
+                            if (hovered != lastHoveredIndex) {
+                                lastHoveredIndex = hovered
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+
+                            val nextOffset = (offsetAnimation.value + delta.x)
+                                .fastCoerceIn(-maxElasticOffsetPx, maxElasticOffsetPx)
                             animationScope.launch {
-                                offsetAnimation.snapTo(offsetAnimation.value + delta.x)
+                                offsetAnimation.snapTo(nextOffset)
                             }
                         }
                     }
                 } finally {
-                    if (dragStarted && !finishedCleanly) {
-                        val maxIdx = (tabsCount - 1).coerceAtLeast(0)
-                        val targetIndex = dampedDragAnimation.targetValue
-                            .fastRoundToInt()
-                            .fastCoerceIn(0, maxIdx)
-                        dampedDragAnimation.animateToValue(targetIndex.toFloat())
+                    holdJob.cancel()
+                    isUserInteracting = false
+                    if (!finishedCleanly) {
+                        val fallbackIndex = if (isHoldingOrSliding) {
+                            xToTabFloat(currentPointerPos.x).fastRoundToInt().fastCoerceIn(0, maxIdx)
+                        } else {
+                            latestSelectedTabIndex().fastCoerceIn(0, maxIdx)
+                        }
+                        dampedDragAnimation.updateValue(fallbackIndex.toFloat())
+                        dampedDragAnimation.release()
                         interactiveHighlight.endHighlight()
                         animationScope.launch {
                             offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
@@ -286,52 +356,65 @@ fun LiquidBottomTabs(
         }
 
         val dockSurfaceModifier = if (useRenderEffect) {
-            Modifier.drawBackdrop(
-                backdrop = backdrop,
-                shape = { capsuleShape },
-                effects = {
-                    vibrancy()
-                    blur(10.dp.toPx())
-                    if (useLens) {
-                        lens(20.dp.toPx(), 24.dp.toPx())
-                    }
-                },
-                highlight = {
-                    Highlight(
-                        width = 0.75.dp,
-                        alpha = if (colors.isDark) 0.25f else 0.75f
-                    )
-                },
-                shadow = {
-                    Shadow(
-                        radius = 20.dp,
-                        color = Color.Black.copy(alpha = if (colors.isDark) 0.34f else 0.10f)
-                    )
-                },
-                layerBlock = {
-                    val progress = dampedDragAnimation.pressProgress
-                    val scale = lerp(1f, 1f + 12.dp.toPx() / size.width.coerceAtLeast(1f), progress)
-                    scaleX = scale
-                    scaleY = scale
-                },
-                onDrawSurface = { drawRect(containerColor) }
-            )
+            Modifier
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { capsuleShape },
+                    effects = {
+                        vibrancy()
+                        blur(10.dp.toPx())
+                        if (useLens) {
+                            lens(20.dp.toPx(), 24.dp.toPx())
+                        }
+                    },
+                    highlight = { dockHighlight },
+                    shadow = { dockShadow },
+                    layerBlock = {
+                        val progress = dampedDragAnimation.pressProgress
+                        val scale = lerp(1f, 1f + 12.dp.toPx() / size.width.coerceAtLeast(1f), progress)
+                        scaleX = scale
+                        scaleY = scale
+                    },
+                    onDrawSurface = { drawRect(containerColor) }
+                )
+                .border(width = 1.dp, color = colors.cardBorderSubtle, shape = capsuleShape)
         } else {
             Modifier
                 .clip(capsuleShape)
                 .background(containerColor)
-                .border(
-                    width = 0.8.dp,
-                    brush = Brush.verticalGradient(listOf(colors.glassTopRim, colors.glassBottomHairline)),
-                    shape = capsuleShape
-                )
+                .border(width = 1.dp, color = colors.cardBorderSubtle, shape = capsuleShape)
+        }
+
+        if (!useRenderEffect) {
+            // Fallback Soft Cobalt pill sits behind the crisp tab labels/icons
+            Box(
+                Modifier
+                    .graphicsLayer { translationX = panelOffset }
+                    .then(dockSurfaceModifier)
+                    .height(64.dp)
+                    .fillMaxWidth()
+            )
+            Box(
+                Modifier
+                    .padding(horizontal = 4.dp)
+                    .graphicsLayer {
+                        translationX =
+                            if (isLtr) dampedDragAnimation.value * tabWidth + panelOffset
+                            else size.width - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
+                    }
+                    .clip(capsuleShape)
+                    .background(tabsTintColor)
+                    .border(0.75.dp, colors.primaryBorder, capsuleShape)
+                    .height(56.dp)
+                    .fillMaxWidth(1f / tabsCount.coerceAtLeast(1))
+            )
         }
 
         Row(
             Modifier
                 .then(dockScrubModifier)
                 .graphicsLayer { translationX = panelOffset }
-                .then(dockSurfaceModifier)
+                .then(if (useRenderEffect) dockSurfaceModifier else Modifier)
                 .then(interactiveHighlight.modifier)
                 .height(64.dp)
                 .fillMaxWidth()
@@ -342,6 +425,7 @@ fun LiquidBottomTabs(
 
         if (useRenderEffect) {
             CompositionLocalProvider(
+                LocalLiquidBottomTabInteractive provides false,
                 LocalLiquidBottomTabScale provides {
                     lerp(1f, 1.18f, dampedDragAnimation.pressProgress)
                 }
@@ -359,7 +443,7 @@ fun LiquidBottomTabs(
                                 val progress = dampedDragAnimation.pressProgress
                                 vibrancy()
                                 blur(10.dp.toPx())
-                                if (useLens) {
+                                if (useLens && progress > 0.001f) {
                                     lens(20.dp.toPx() * progress, 24.dp.toPx() * progress)
                                 }
                             },
@@ -367,80 +451,82 @@ fun LiquidBottomTabs(
                                 val progress = dampedDragAnimation.pressProgress
                                 Highlight.Default.copy(alpha = progress)
                             },
-                            onDrawSurface = { drawRect(containerColor) }
+                            onDrawSurface = {
+                                drawRect(containerColor)
+                                drawRect(tabsTintColor)
+                            }
                         )
                         .then(interactiveHighlight.modifier)
                         .height(56.dp)
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp)
-                        .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
+                        .graphicsLayer(colorFilter = accentColorFilter),
                     verticalAlignment = Alignment.CenterVertically,
                     content = content
                 )
             }
-        }
 
-        val pillModifier = if (useRenderEffect) {
-            Modifier.drawBackdrop(
-                backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
-                shape = { capsuleShape },
-                effects = {
-                    val progress = dampedDragAnimation.pressProgress
-                    if (useLens) {
-                        lens(
-                            10.dp.toPx() * progress,
-                            14.dp.toPx() * progress,
-                            chromaticAberration = true
+            val pillModifier = Modifier
+                .drawBackdrop(
+                    backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
+                    shape = { capsuleShape },
+                    effects = {
+                        val progress = dampedDragAnimation.pressProgress
+                        if (useLens && progress > 0.001f) {
+                            lens(
+                                10.dp.toPx() * progress,
+                                14.dp.toPx() * progress,
+                                chromaticAberration = true
+                            )
+                        }
+                    },
+                    highlight = {
+                        val progress = dampedDragAnimation.pressProgress
+                        Highlight.Default.copy(alpha = 0.20f + 0.80f * progress)
+                    },
+                    shadow = {
+                        val progress = dampedDragAnimation.pressProgress
+                        Shadow(alpha = progress)
+                    },
+                    innerShadow = {
+                        val progress = dampedDragAnimation.pressProgress
+                        InnerShadow(radius = 8.dp * progress, alpha = progress)
+                    },
+                    layerBlock = {
+                        scaleX = dampedDragAnimation.scaleX
+                        scaleY = dampedDragAnimation.scaleY
+                        val velocity = dampedDragAnimation.velocity / 10f
+                        scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                        scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                    },
+                    onDrawSurface = {
+                        val progress = dampedDragAnimation.pressProgress
+                        drawRect(
+                            colors.primary.copy(alpha = if (colors.isDark) 0.14f else 0.08f),
+                            alpha = 1f - progress
                         )
+                        drawRect(Color.Black.copy(alpha = 0.03f * progress))
                     }
-                },
-                highlight = {
-                    val progress = dampedDragAnimation.pressProgress
-                    Highlight.Default.copy(alpha = 0.25f + 0.75f * progress)
-                },
-                shadow = {
-                    val progress = dampedDragAnimation.pressProgress
-                    Shadow(alpha = progress)
-                },
-                innerShadow = {
-                    val progress = dampedDragAnimation.pressProgress
-                    InnerShadow(radius = 8.dp * progress, alpha = progress)
-                },
-                layerBlock = {
-                    scaleX = dampedDragAnimation.scaleX
-                    scaleY = dampedDragAnimation.scaleY
-                    val velocity = dampedDragAnimation.velocity / 10f
-                    scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                    scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                },
-                onDrawSurface = {
-                    val progress = dampedDragAnimation.pressProgress
-                    drawRect(
-                        colors.primary.copy(alpha = if (colors.isDark) 0.16f else 0.08f),
-                        alpha = 1f - progress
-                    )
-                    drawRect(Color.Black.copy(alpha = 0.03f * progress))
-                }
-            )
-        } else {
-            Modifier
-                .clip(capsuleShape)
-                .background(colors.primary.copy(alpha = if (colors.isDark) 0.20f else 0.12f))
-                .border(0.75.dp, colors.primary.copy(alpha = 0.22f), capsuleShape)
-        }
+                )
+                .border(
+                    width = 0.75.dp,
+                    color = pillBorderColor,
+                    shape = capsuleShape
+                )
 
-        // Visual-only lens pill overlay (no pointerInput so tabs underneath stay tappable)
-        Box(
-            Modifier
-                .padding(horizontal = 4.dp)
-                .graphicsLayer {
-                    translationX =
-                        if (isLtr) dampedDragAnimation.value * tabWidth + panelOffset
-                        else size.width - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
-                }
-                .then(pillModifier)
-                .height(56.dp)
-                .fillMaxWidth(1f / tabsCount.coerceAtLeast(1))
-        )
+            // Visual-only lens pill overlay (no pointerInput so tabs underneath stay tappable)
+            Box(
+                Modifier
+                    .padding(horizontal = 4.dp)
+                    .graphicsLayer {
+                        translationX =
+                            if (isLtr) dampedDragAnimation.value * tabWidth + panelOffset
+                            else size.width - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
+                    }
+                    .then(pillModifier)
+                    .height(56.dp)
+                    .fillMaxWidth(1f / tabsCount.coerceAtLeast(1))
+            )
+        }
     }
 }

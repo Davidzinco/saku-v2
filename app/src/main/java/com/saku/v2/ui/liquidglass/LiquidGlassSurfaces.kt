@@ -14,6 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,25 +42,26 @@ import com.saku.v2.ui.theme.PlusJakartaSansFontFamily
 import com.saku.v2.ui.theme.SakuTheme
 import kotlinx.coroutines.launch
 
+private val DefaultCardShape = RoundedCornerShape(24.dp)
+private val DefaultCardPadding = PaddingValues(18.dp)
+
 @Composable
 fun LiquidGlassCard(
     backdrop: Backdrop? = LocalCanvasBackdrop.current,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = DefaultCardShape,
     modifier: Modifier = Modifier,
     tintColor: Color? = null,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
+    contentPadding: PaddingValues = DefaultCardPadding,
+    useLiveBackdrop: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = SakuTheme.colors
-    val useLens = isRuntimeShaderSupported()
-    val resolvedTint = tintColor ?: if (useLens) colors.glassSurface else colors.glassSurfaceFallback
+    val useBackdrop = useLiveBackdrop && backdrop != null && isRenderEffectSupported()
 
-    val rimBrush = Brush.verticalGradient(
-        colors = listOf(colors.glassTopRim, colors.glassBottomHairline)
-    )
-
-    val glassModifier = if (backdrop != null && isRenderEffectSupported()) {
+    val glassModifier = if (useBackdrop) {
+        val useLens = isRuntimeShaderSupported()
+        val resolvedTint = tintColor ?: if (useLens) colors.glassSurface else colors.glassSurfaceFallback
         Modifier
             .drawBackdrop(
                 backdrop = backdrop,
@@ -71,23 +76,31 @@ fun LiquidGlassCard(
                 highlight = {
                     Highlight(
                         width = 0.75.dp,
-                        alpha = if (colors.isDark) 0.24f else 0.70f
+                        alpha = if (colors.isDark) 0.14f else 0.72f
                     )
                 },
                 shadow = {
                     Shadow(
-                        radius = 18.dp,
-                        color = Color.Black.copy(alpha = if (colors.isDark) 0.26f else 0.06f)
+                        radius = 14.dp,
+                        color = Color.Black.copy(alpha = if (colors.isDark) 0f else 0.04f)
                     )
                 },
                 onDrawSurface = { drawRect(resolvedTint) }
             )
-            .border(width = 0.75.dp, brush = rimBrush, shape = shape)
+            .border(width = 1.dp, color = colors.cardBorderSubtle, shape = shape)
     } else {
+        val surfaceFill = tintColor ?: colors.sheetSurface
+        val topSheenBrush = remember(colors.isDark, colors.glassTopRim) {
+            Brush.verticalGradient(
+                0f to colors.glassTopRim.copy(alpha = if (colors.isDark) 0.04f else 0.28f),
+                0.22f to Color.Transparent
+            )
+        }
         Modifier
             .clip(shape)
-            .background(resolvedTint)
-            .border(width = 0.8.dp, brush = rimBrush, shape = shape)
+            .background(surfaceFill)
+            .background(topSheenBrush)
+            .border(width = 1.dp, color = colors.cardBorderSubtle, shape = shape)
     }
 
     val clickModifier = if (onClick != null) {
@@ -114,6 +127,8 @@ fun LiquidGlassButton(
     enabled: Boolean = true,
     isPrimary: Boolean = true,
     tint: Color = Color.Unspecified,
+    shape: Shape = LiquidButtonShape,
+    useLiveBackdrop: Boolean = false,
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = SakuTheme.colors
@@ -128,7 +143,9 @@ fun LiquidGlassButton(
         modifier = modifier,
         enabled = enabled,
         tint = resolvedTint,
-        surfaceColor = if (resolvedTint == Color.Unspecified) colors.glassSurface else Color.Unspecified,
+        surfaceColor = if (resolvedTint == Color.Unspecified) colors.secondarySurface else Color.Unspecified,
+        shape = shape,
+        useLiveBackdrop = useLiveBackdrop,
         content = content
     )
 }
@@ -148,6 +165,7 @@ fun LiquidGlassToggle(
     )
 }
 
+@Immutable
 data class SakuBottomTabItem(
     val label: String,
     val icon: ImageVector,
@@ -163,9 +181,12 @@ fun LiquidGlassBottomBar(
     onTabClick: ((Int) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
-    LiquidGlassBottomBar(
-        selectedIndex = pagerState.currentPage,
-        onSelectTab = { index ->
+    val colors = SakuTheme.colors
+    val selectedIndex by remember(pagerState) {
+        derivedStateOf { pagerState.currentPage }
+    }
+    val onSelectTab = remember(pagerState, onTabClick, scope) {
+        { index: Int ->
             if (onTabClick != null) {
                 onTabClick(index)
             } else {
@@ -175,11 +196,40 @@ fun LiquidGlassBottomBar(
                     }
                 }
             }
-        },
-        tabs = tabs,
+            Unit
+        }
+    }
+
+    LiquidBottomTabs(
+        selectedTabIndex = { pagerState.currentPage },
+        onTabSelected = onSelectTab,
         backdrop = backdrop,
+        tabsCount = tabs.size,
         modifier = modifier
-    )
+    ) {
+        tabs.forEachIndexed { index, item ->
+            val isSelected = index == selectedIndex
+            val itemColor = if (isSelected) colors.primary else colors.textSecondary
+
+            LiquidBottomTab(onClick = { onSelectTab(index) }) {
+                Icon(
+                    imageVector = if (isSelected) item.selectedIcon else item.icon,
+                    contentDescription = item.label,
+                    tint = itemColor,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = item.label,
+                    color = itemColor,
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -191,7 +241,6 @@ fun LiquidGlassBottomBar(
     modifier: Modifier = Modifier
 ) {
     val colors = SakuTheme.colors
-    val useRenderEffect = isRenderEffectSupported()
 
     LiquidBottomTabs(
         selectedTabIndex = { selectedIndex },
@@ -202,11 +251,7 @@ fun LiquidGlassBottomBar(
     ) {
         tabs.forEachIndexed { index, item ->
             val isSelected = index == selectedIndex
-            val itemColor = if (!useRenderEffect && isSelected) {
-                colors.primary
-            } else {
-                colors.textSecondary
-            }
+            val itemColor = if (isSelected) colors.primary else colors.textSecondary
 
             LiquidBottomTab(onClick = { onSelectTab(index) }) {
                 Icon(

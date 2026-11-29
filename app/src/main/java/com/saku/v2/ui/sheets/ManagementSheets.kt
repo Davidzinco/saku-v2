@@ -23,20 +23,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.saku.v2.data.model.Account
 import com.saku.v2.data.model.AccountType
 import com.saku.v2.data.model.Category
@@ -81,21 +82,43 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val ACCOUNT_ICONS = listOf("wallet", "ewallet", "bank", "payments", "savings", "shield")
+private val ACCOUNT_TYPE_OPTIONS: List<Pair<AccountType, String>> = listOf(
+    AccountType.CASH to "Tunai",
+    AccountType.EWALLET to "E-Wallet",
+    AccountType.BANK to "Bank",
+    AccountType.CUSTOM to "Lainnya"
+)
+private val CATEGORY_TYPE_OPTIONS: List<Pair<TransactionType, String>> = listOf(
+    TransactionType.EXPENSE to "Pengeluaran",
+    TransactionType.INCOME to "Pemasukan"
+)
+private val MONTHLY_BUDGET_PRESETS: List<Pair<String, Long>> = listOf(
+    "2,5 jt" to 2_500_000L,
+    "5 jt" to 5_000_000L,
+    "7,5 jt" to 7_500_000L,
+    "10 jt" to 10_000_000L,
+    "15 jt" to 15_000_000L
+)
+private val DriveSyncTimestampFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
 private val CATEGORY_ICONS = listOf(
+    "coffee",
     "restaurant",
+    "car",
     "commute",
     "shopping_bag",
     "receipt_long",
     "movie",
     "favorite",
-    "category",
+    "work",
     "payments",
     "card_giftcard",
     "trending_up",
     "home",
     "shield",
     "flight",
-    "wallet"
+    "wallet",
+    "category"
 )
 
 private data class SupportedEWalletBrand(
@@ -119,6 +142,121 @@ private val SUPPORTED_EWALLET_BRANDS = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun WalletAndCategoryManagementSheet(
+    state: SakuAppState,
+    initialTab: Int = 0,
+    onAddAccount: (name: String, type: AccountType, initialBalance: Long, iconKey: String, colorHex: Long) -> Unit,
+    onUpdateAccount: (Account) -> Unit,
+    onArchiveAccount: (String, Boolean) -> Unit,
+    onAddCategory: (name: String, type: TransactionType, iconKey: String, colorHex: Long, monthlyLimit: Long?) -> Unit,
+    onDeleteCategory: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = SakuTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val activeAccounts = remember(state.accounts) { state.accounts.filter { !it.isArchived } }
+    val archivedAccounts = remember(state.accounts) { state.accounts.filter { it.isArchived } }
+    val balancesByAccountId = remember(state) { SakuStateCalculator.accountBalancesMap(state) }
+    val nonSystemCatCount = remember(state.categories) { state.categories.count { !it.isSystem } }
+
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.sheetSurface,
+        contentColor = colors.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SakuSheetHeader(
+                title = "Kelola Dompet & Kategori",
+                subtitle = "${activeAccounts.size} akun aktif \u2022 ${archivedAccounts.size} diarsipkan \u2022 $nonSystemCatCount kategori",
+                onDismiss = onDismiss
+            )
+
+            // V2.2 Segmented Tab Bar: secondarySurface track + sheetSurface active pill with Cobalt text
+            val tabs = remember(activeAccounts.size, nonSystemCatCount) {
+                listOf(
+                    "Sumber Dana (${activeAccounts.size})",
+                    "Kategori ($nonSystemCatCount)"
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.secondarySurface)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                tabs.forEachIndexed { index, label ->
+                    val selected = selectedTab == index
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) colors.sheetSurface else Color.Transparent)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(10.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { selectedTab = index }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (selected) colors.primary else colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (selectedTab == 0) {
+                AccountsManagementSection(
+                    activeAccounts = activeAccounts,
+                    archivedAccounts = archivedAccounts,
+                    balancesByAccountId = balancesByAccountId,
+                    privacyBlur = state.preferences.privacyBlur,
+                    onAddAccount = onAddAccount,
+                    onUpdateAccount = onUpdateAccount,
+                    onArchiveAccount = onArchiveAccount
+                )
+            } else {
+                CategoriesManagementSection(
+                    categories = state.categories,
+                    privacyBlur = state.preferences.privacyBlur,
+                    onAddCategory = onAddCategory,
+                    onDeleteCategory = onDeleteCategory
+                )
+            }
+
+            ColorPaletteReferenceStrip()
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun AccountsManagementSheet(
     state: SakuAppState,
     onAddAccount: (
@@ -134,7 +272,59 @@ fun AccountsManagementSheet(
 ) {
     val colors = SakuTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val privacyBlur = state.preferences.privacyBlur
+    val activeAccounts = remember(state.accounts) { state.accounts.filter { !it.isArchived } }
+    val archivedAccounts = remember(state.accounts) { state.accounts.filter { it.isArchived } }
+    val balancesByAccountId = remember(state) { SakuStateCalculator.accountBalancesMap(state) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.sheetSurface,
+        contentColor = colors.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SakuSheetHeader(
+                title = "Kelola Sumber Dana",
+                subtitle = "${activeAccounts.size} akun aktif \u2022 ${archivedAccounts.size} diarsipkan",
+                onDismiss = onDismiss
+            )
+
+            AccountsManagementSection(
+                activeAccounts = activeAccounts,
+                archivedAccounts = archivedAccounts,
+                balancesByAccountId = balancesByAccountId,
+                privacyBlur = state.preferences.privacyBlur,
+                onAddAccount = onAddAccount,
+                onUpdateAccount = onUpdateAccount,
+                onArchiveAccount = onArchiveAccount
+            )
+
+            ColorPaletteReferenceStrip()
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun AccountsManagementSection(
+    activeAccounts: List<Account>,
+    archivedAccounts: List<Account>,
+    balancesByAccountId: Map<String, Long>,
+    privacyBlur: Boolean,
+    onAddAccount: (name: String, type: AccountType, initialBalance: Long, iconKey: String, colorHex: Long) -> Unit,
+    onUpdateAccount: (Account) -> Unit,
+    onArchiveAccount: (String, Boolean) -> Unit
+) {
+    val colors = SakuTheme.colors
 
     var showEditor by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<Account?>(null) }
@@ -143,6 +333,10 @@ fun AccountsManagementSheet(
     var balanceText by remember { mutableStateOf("") }
     var iconKey by remember { mutableStateOf("ewallet") }
     var colorHex by remember { mutableLongStateOf(SAKU_MINERAL_SWATCHES.first()) }
+
+    val totalActiveBalance = remember(activeAccounts, balancesByAccountId) {
+        activeAccounts.sumOf { balancesByAccountId[it.id] ?: 0L }
+    }
 
     fun openAddForm() {
         editingAccount = null
@@ -164,216 +358,208 @@ fun AccountsManagementSheet(
         showEditor = true
     }
 
-    val activeAccounts = remember(state.accounts) { state.accounts.filter { !it.isArchived } }
-    val archivedAccounts = remember(state.accounts) { state.accounts.filter { it.isArchived } }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!showEditor) {
+            // Full-width Royal Cobalt "+ Tambah Sumber" CTA button
+            Button(
+                onClick = ::openAddForm,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Tambah Sumber",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.secondarySurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (editingAccount == null) "Sumber Dana Baru" else "Edit Sumber Dana",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary
+                )
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.sheetSurface,
-        contentColor = colors.textPrimary
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            SakuSheetHeader(
-                title = "Kelola Sumber Dana",
-                subtitle = "${activeAccounts.size} aktif • ${archivedAccounts.size} diarsipkan",
-                onDismiss = onDismiss
-            )
-
-            if (!showEditor) {
-                LiquidGlassButton(
-                    onClick = ::openAddForm,
-                    backdrop = null,
-                    isPrimary = true,
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nama Akun") },
+                    placeholder = { Text("Contoh: Blu, Mandiri, Kas Harian") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = sakuOutlinedFieldColors(),
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = colors.onPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Tambah Akun / E-Wallet",
+                        text = "Jenis Akun",
                         style = MaterialTheme.typography.labelLarge,
-                        color = colors.onPrimary
+                        color = colors.textSecondary
                     )
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.glassSurfaceFallback)
-                        .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(20.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = if (editingAccount == null) "Akun Baru" else "Edit Akun",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary
-                    )
-
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Nama Akun") },
-                        placeholder = { Text("Contoh: Blu, Mandiri, Kas Harian") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = sakuOutlinedFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Jenis Akun",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.textSecondary
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val types = listOf(
-                                AccountType.CASH to "Tunai",
-                                AccountType.EWALLET to "E-Wallet",
-                                AccountType.BANK to "Bank",
-                                AccountType.CUSTOM to "Lainnya"
-                            )
-                            items(types) { (t, label) ->
-                                SakuQuickChip(
-                                    label = label,
-                                    isSelected = type == t,
-                                    onClick = {
-                                        type = t
-                                        if (editingAccount == null) {
-                                            iconKey = defaultIconForAccountType(t)
-                                        }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ACCOUNT_TYPE_OPTIONS) { (t, label) ->
+                            SakuQuickChip(
+                                label = label,
+                                isSelected = type == t,
+                                onClick = {
+                                    type = t
+                                    if (editingAccount == null) {
+                                        iconKey = defaultIconForAccountType(t)
                                     }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                SakuNominalTextField(
+                    value = balanceText,
+                    onValueChange = { balanceText = it.filter(Char::isDigit).take(13) },
+                    label = "Saldo Awal",
+                    placeholder = "0"
+                )
+
+                SakuMineralColorPicker(
+                    selectedColorHex = colorHex,
+                    onSelectColor = { colorHex = it }
+                )
+
+                SakuIconKeyPicker(
+                    iconKeys = ACCOUNT_ICONS,
+                    selectedIconKey = iconKey,
+                    accentColor = Color(colorHex),
+                    allowEmoji = false,
+                    onSelectIcon = { iconKey = it }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassButton(
+                        onClick = { showEditor = false },
+                        backdrop = null,
+                        isPrimary = false,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Batal",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textPrimary
+                        )
+                    }
+
+                    val parsedBalance = balanceText.filter(Char::isDigit).toLongOrNull() ?: 0L
+                    Button(
+                        onClick = {
+                            val currentEditing = editingAccount
+                            if (currentEditing == null) {
+                                onAddAccount(name.trim(), type, parsedBalance, iconKey, colorHex)
+                            } else {
+                                onUpdateAccount(
+                                    currentEditing.copy(
+                                        name = name.trim(),
+                                        type = type,
+                                        initialBalance = parsedBalance,
+                                        iconKey = iconKey,
+                                        colorHex = colorHex
+                                    )
                                 )
                             }
-                        }
-                    }
-
-                    SakuNominalTextField(
-                        value = balanceText,
-                        onValueChange = { balanceText = it.filter(Char::isDigit).take(13) },
-                        label = "Saldo Awal",
-                        placeholder = "0"
-                    )
-
-                    SakuMineralColorPicker(
-                        selectedColorHex = colorHex,
-                        onSelectColor = { colorHex = it }
-                    )
-
-                    SakuIconKeyPicker(
-                        iconKeys = ACCOUNT_ICONS,
-                        selectedIconKey = iconKey,
-                        accentColor = Color(colorHex),
-                        onSelectIcon = { iconKey = it }
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            showEditor = false
+                        },
+                        enabled = name.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        )
                     ) {
-                        LiquidGlassButton(
-                            onClick = { showEditor = false },
-                            backdrop = null,
-                            isPrimary = false,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = "Batal",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.textPrimary
-                            )
-                        }
-
-                        val parsedBalance = balanceText.filter(Char::isDigit).toLongOrNull() ?: 0L
-                        LiquidGlassButton(
-                            onClick = {
-                                val currentEditing = editingAccount
-                                if (currentEditing == null) {
-                                    onAddAccount(name.trim(), type, parsedBalance, iconKey, colorHex)
-                                } else {
-                                    onUpdateAccount(
-                                        currentEditing.copy(
-                                            name = name.trim(),
-                                            type = type,
-                                            initialBalance = parsedBalance,
-                                            iconKey = iconKey,
-                                            colorHex = colorHex
-                                        )
-                                    )
-                                }
-                                showEditor = false
-                            },
-                            backdrop = null,
-                            isPrimary = true,
-                            enabled = name.isNotBlank(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = "Simpan",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.onPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (activeAccounts.isNotEmpty()) {
-                Text(
-                    text = "AKUN AKTIF",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    activeAccounts.forEach { account ->
-                        AccountRowCard(
-                            account = account,
-                            balance = SakuStateCalculator.accountBalance(state, account.id),
-                            privacyBlur = privacyBlur,
-                            canArchive = activeAccounts.size > 1,
-                            onEdit = { openEditForm(account) },
-                            onToggleArchive = { onArchiveAccount(account.id, true) }
+                        Text(
+                            text = "Simpan",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
                 }
             }
+        }
 
-            if (archivedAccounts.isNotEmpty()) {
+        if (activeAccounts.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "DIARSIPKAN",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Sumber Dana",
+                    style = MaterialTheme.typography.labelLarge,
                     color = colors.textSecondary
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    archivedAccounts.forEach { account ->
-                        AccountRowCard(
-                            account = account,
-                            balance = SakuStateCalculator.accountBalance(state, account.id),
-                            privacyBlur = privacyBlur,
-                            canArchive = true,
-                            onEdit = { openEditForm(account) },
-                            onToggleArchive = { onArchiveAccount(account.id, false) }
-                        )
-                    }
+                Text(
+                    text = "Total ${SakuStateCalculator.formatRupiah(totalActiveBalance, masked = privacyBlur)}",
+                    style = MaterialTheme.typography.labelLarge.tabularNums.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                activeAccounts.forEach { account ->
+                    AccountRowCard(
+                        account = account,
+                        balance = balancesByAccountId[account.id] ?: 0L,
+                        privacyBlur = privacyBlur,
+                        canArchive = activeAccounts.size > 1,
+                        onEdit = { openEditForm(account) },
+                        onToggleArchive = { onArchiveAccount(account.id, true) }
+                    )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(16.dp))
+        if (archivedAccounts.isNotEmpty()) {
+            Text(
+                text = "DIARSIPKAN",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp
+                ),
+                color = colors.textSecondary
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                archivedAccounts.forEach { account ->
+                    AccountRowCard(
+                        account = account,
+                        balance = balancesByAccountId[account.id] ?: 0L,
+                        privacyBlur = privacyBlur,
+                        canArchive = true,
+                        onEdit = { openEditForm(account) },
+                        onToggleArchive = { onArchiveAccount(account.id, false) }
+                    )
+                }
+            }
         }
     }
 }
@@ -394,33 +580,36 @@ private fun AccountRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(colors.glassSurfaceFallback)
-            .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(colors.sheetSurface)
+            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SakuTintedIconBadge(
                 iconKey = account.iconKey,
                 tint = accentColor,
-                containerColor = accentColor.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
-                size = 38.dp
+                containerColor = accentColor.copy(alpha = 0.14f),
+                size = 40.dp,
+                filled = true
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = account.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${accountTypeLabel(account.type)} • ${SakuStateCalculator.formatRupiah(balance, masked = privacyBlur)}",
+                    text = "${accountTypeLabel(account.type)} \u2022 ${SakuStateCalculator.formatRupiah(balance, masked = privacyBlur)}",
                     style = MaterialTheme.typography.bodySmall.tabularNums,
                     color = colors.textSecondary,
                     maxLines = 1,
@@ -429,24 +618,37 @@ private fun AccountRowCard(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onEdit) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Edit Akun",
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(18.dp)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.secondarySurface)
+                    .clickable(onClick = onEdit)
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Edit",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
                 )
             }
-            IconButton(
-                onClick = onToggleArchive,
-                enabled = canArchive
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.sheetSurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(10.dp))
+                    .clickable(enabled = canArchive, onClick = onToggleArchive)
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (account.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                    contentDescription = if (account.isArchived) "Aktifkan Akun" else "Arsipkan Akun",
-                    tint = if (canArchive) colors.textSecondary else colors.textMuted,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = if (account.isArchived) "Aktifkan" else "Arsip",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (canArchive) colors.textSecondary else colors.textMuted
                 )
             }
         }
@@ -470,17 +672,6 @@ fun CategoriesManagementSheet(
     val colors = SakuTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var selectedType by remember { mutableStateOf(TransactionType.EXPENSE) }
-    var showAddForm by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var limitText by remember { mutableStateOf("") }
-    var iconKey by remember { mutableStateOf("category") }
-    var colorHex by remember { mutableLongStateOf(SAKU_MINERAL_SWATCHES.first()) }
-
-    val filteredCategories = remember(state.categories, selectedType) {
-        state.categories.filter { it.type == selectedType }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -502,173 +693,267 @@ fun CategoriesManagementSheet(
                 onDismiss = onDismiss
             )
 
-            // Type switch
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.glassSurfaceFallback)
-                    .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(
-                    TransactionType.EXPENSE to "Pengeluaran",
-                    TransactionType.INCOME to "Pemasukan"
-                ).forEach { (type, label) ->
-                    val selected = selectedType == type
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) colors.primary else Color.Transparent)
-                            .clickable { selectedType = type }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) colors.onPrimary else colors.textSecondary
-                        )
-                    }
-                }
-            }
+            CategoriesManagementSection(
+                categories = state.categories,
+                privacyBlur = state.preferences.privacyBlur,
+                onAddCategory = onAddCategory,
+                onDeleteCategory = onDeleteCategory
+            )
 
-            if (!showAddForm) {
-                LiquidGlassButton(
-                    onClick = {
-                        name = ""
-                        limitText = ""
-                        iconKey = if (selectedType == TransactionType.EXPENSE) "category" else "payments"
-                        colorHex = SAKU_MINERAL_SWATCHES.first()
-                        showAddForm = true
-                    },
-                    backdrop = null,
-                    isPrimary = true,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = colors.onPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (selectedType == TransactionType.EXPENSE) {
-                            "Tambah Kategori Pengeluaran"
-                        } else {
-                            "Tambah Kategori Pemasukan"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.onPrimary
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.glassSurfaceFallback)
-                        .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(20.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Kategori Baru (${if (selectedType == TransactionType.EXPENSE) "Pengeluaran" else "Pemasukan"})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.textPrimary
-                    )
+            ColorPaletteReferenceStrip()
 
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Nama Kategori") },
-                        placeholder = { Text("Contoh: Kopi, Freelance, Langganan") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = sakuOutlinedFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (selectedType == TransactionType.EXPENSE) {
-                        SakuNominalTextField(
-                            value = limitText,
-                            onValueChange = { limitText = it.filter(Char::isDigit).take(13) },
-                            label = "Batas Bulanan (Opsional)",
-                            placeholder = "500000"
-                        )
-                    }
-
-                    SakuMineralColorPicker(
-                        selectedColorHex = colorHex,
-                        onSelectColor = { colorHex = it }
-                    )
-
-                    SakuIconKeyPicker(
-                        iconKeys = CATEGORY_ICONS,
-                        selectedIconKey = iconKey,
-                        accentColor = Color(colorHex),
-                        onSelectIcon = { iconKey = it }
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        LiquidGlassButton(
-                            onClick = { showAddForm = false },
-                            backdrop = null,
-                            isPrimary = false,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = "Batal",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.textPrimary
-                            )
-                        }
-
-                        LiquidGlassButton(
-                            onClick = {
-                                val parsedLimit = limitText.filter(Char::isDigit).toLongOrNull()
-                                    ?.takeIf { it > 0L && selectedType == TransactionType.EXPENSE }
-                                onAddCategory(name.trim(), selectedType, iconKey, colorHex, parsedLimit)
-                                showAddForm = false
-                            },
-                            backdrop = null,
-                            isPrimary = true,
-                            enabled = name.isNotBlank(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = "Simpan",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.onPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                filteredCategories.forEach { category ->
-                    CategoryRowCard(
-                        category = category,
-                        privacyBlur = state.preferences.privacyBlur,
-                        onDelete = { onDeleteCategory(category.id) }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
-private fun CategoryRowCard(
+private fun CategoriesManagementSection(
+    categories: List<Category>,
+    privacyBlur: Boolean,
+    onAddCategory: (
+        name: String,
+        type: TransactionType,
+        iconKey: String,
+        colorHex: Long,
+        monthlyLimit: Long?
+    ) -> Unit,
+    onDeleteCategory: (String) -> Unit
+) {
+    val colors = SakuTheme.colors
+
+    var selectedType by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var showAddForm by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var limitText by remember { mutableStateOf("") }
+    var iconKey by remember { mutableStateOf("category") }
+    var colorHex by remember { mutableLongStateOf(SAKU_MINERAL_SWATCHES.first()) }
+
+    val filteredCategories = remember(categories, selectedType) {
+        categories.filter { it.type == selectedType }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Type switch: Pengeluaran | Pemasukan
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.secondarySurface)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            CATEGORY_TYPE_OPTIONS.forEach { (type, label) ->
+                val selected = selectedType == type
+                val semanticColor = if (type == TransactionType.EXPENSE) colors.expense else colors.income
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) colors.sheetSurface else Color.Transparent)
+                        .then(
+                            if (selected) {
+                                Modifier.border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(10.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable { selectedType = type }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (selected) semanticColor else colors.textSecondary
+                    )
+                }
+            }
+        }
+
+        if (!showAddForm) {
+            Button(
+                onClick = {
+                    name = ""
+                    limitText = ""
+                    iconKey = if (selectedType == TransactionType.EXPENSE) "category" else "payments"
+                    colorHex = SAKU_MINERAL_SWATCHES.first()
+                    showAddForm = true
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (selectedType == TransactionType.EXPENSE) {
+                        "Tambah Kategori Pengeluaran"
+                    } else {
+                        "Tambah Kategori Pemasukan"
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.secondarySurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Kategori Baru (${if (selectedType == TransactionType.EXPENSE) "Pengeluaran" else "Pemasukan"})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary
+                )
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nama Kategori") },
+                    placeholder = { Text("Contoh: Kopi, Freelance, Langganan") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = sakuOutlinedFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (selectedType == TransactionType.EXPENSE) {
+                    SakuNominalTextField(
+                        value = limitText,
+                        onValueChange = { limitText = it.filter(Char::isDigit).take(13) },
+                        label = "Batas Bulanan (Opsional)",
+                        placeholder = "500.000"
+                    )
+                }
+
+                SakuMineralColorPicker(
+                    selectedColorHex = colorHex,
+                    onSelectColor = { colorHex = it }
+                )
+
+                SakuIconKeyPicker(
+                    iconKeys = CATEGORY_ICONS,
+                    selectedIconKey = iconKey,
+                    accentColor = Color(colorHex),
+                    allowEmoji = true,
+                    onSelectIcon = { iconKey = it }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassButton(
+                        onClick = { showAddForm = false },
+                        backdrop = null,
+                        isPrimary = false,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Batal",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textPrimary
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val parsedLimit = limitText.filter(Char::isDigit).toLongOrNull()
+                                ?.takeIf { it > 0L && selectedType == TransactionType.EXPENSE }
+                            onAddCategory(name.trim(), selectedType, iconKey, colorHex, parsedLimit)
+                            showAddForm = false
+                        },
+                        enabled = name.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        )
+                    ) {
+                        Text(
+                            text = "Simpan",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+            }
+        }
+
+        // V2.2 Border-first category group card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.sheetSurface)
+                .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "KATEGORI & BATAS BULANAN",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    ),
+                    color = colors.textSecondary
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.secondarySurface)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (selectedType == TransactionType.EXPENSE) "Pengeluaran" else "Pemasukan",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                }
+            }
+
+            Column {
+                filteredCategories.forEachIndexed { index, category ->
+                    CategoryRowItem(
+                        category = category,
+                        privacyBlur = privacyBlur,
+                        onDelete = { onDeleteCategory(category.id) }
+                    )
+                    if (index < filteredCategories.lastIndex) {
+                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.75.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryRowItem(
     category: Category,
     privacyBlur: Boolean,
     onDelete: () -> Unit
@@ -679,28 +964,28 @@ private fun CategoryRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.glassSurfaceFallback)
-            .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SakuTintedIconBadge(
                 iconKey = category.iconKey,
                 tint = accentColor,
-                containerColor = accentColor.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
-                size = 38.dp
+                containerColor = accentColor.copy(alpha = 0.14f),
+                size = 38.dp,
+                filled = true
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = category.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -710,13 +995,23 @@ private fun CategoryRowCard(
                     Text(
                         text = "Batas: ${SakuStateCalculator.formatRupiah(limit, masked = privacyBlur)} / bln",
                         style = MaterialTheme.typography.bodySmall.tabularNums,
-                        color = colors.textSecondary
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 } else if (category.isSystem) {
                     Text(
                         text = "Kategori sistem otomatis",
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted
+                        color = colors.textMuted,
+                        maxLines = 1
+                    )
+                } else if (category.type == TransactionType.EXPENSE) {
+                    Text(
+                        text = "Tanpa batas bulanan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        maxLines = 1
                     )
                 }
             }
@@ -725,24 +1020,92 @@ private fun CategoryRowCard(
         if (category.isSystem) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(colors.primaryContainer)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.secondarySurface)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = "Sistem",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.primary
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textSecondary
                 )
             }
         } else {
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Hapus Kategori",
-                    tint = colors.expense,
-                    modifier = Modifier.size(18.dp)
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.primaryContainer)
+                        .border(1.dp, colors.primaryBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "Kustom",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.primary
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Hapus Kategori",
+                        tint = colors.expense,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorPaletteReferenceStrip() {
+    val colors = SakuTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.sheetSurface)
+            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Palet Warna",
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = colors.textSecondary
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SAKU_MINERAL_SWATCHES.forEachIndexed { index, hex ->
+                val swatchColor = Color(hex)
+                if (index == 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .border(1.5.dp, colors.primary, CircleShape)
+                            .padding(3.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                    )
+                }
             }
         }
     }
@@ -786,18 +1149,11 @@ fun MonthlyBudgetSheet(
                 value = budgetText,
                 onValueChange = { budgetText = it.filter(Char::isDigit).take(13) },
                 label = "Nominal Budget Bulanan",
-                placeholder = "5000000"
+                placeholder = "5.000.000"
             )
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val presets = listOf(
-                    "2,5 jt" to 2_500_000L,
-                    "5 jt" to 5_000_000L,
-                    "7,5 jt" to 7_500_000L,
-                    "10 jt" to 10_000_000L,
-                    "15 jt" to 15_000_000L
-                )
-                items(presets) { (label, amount) ->
+                items(MONTHLY_BUDGET_PRESETS) { (label, amount) ->
                     SakuQuickChip(
                         label = label,
                         isSelected = parsedBudget == amount,
@@ -809,43 +1165,48 @@ fun MonthlyBudgetSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.transferContainer)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.secondarySurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(12.dp))
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Info,
+                    imageVector = Icons.Outlined.Info,
                     contentDescription = null,
-                    tint = colors.transfer,
+                    tint = colors.textSecondary,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = "Setoran tabungan tidak dihitung sebagai pengeluaran konsumsi sehingga progres budget tetap akurat.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.textPrimary
+                    color = colors.textSecondary
                 )
             }
 
-            LiquidGlassButton(
+            Button(
                 onClick = {
                     onSaveBudget(parsedBudget)
                     onDismiss()
                 },
-                backdrop = null,
-                isPrimary = true,
                 enabled = parsedBudget > 0L,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                )
             ) {
                 Text(
                     text = "Simpan Budget Bulanan",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onPrimary
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -895,10 +1256,11 @@ fun EWalletSettingsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(
-                        if (isNotificationListenerEnabled) colors.incomeContainer else colors.warningContainer
+                        if (isNotificationListenerEnabled) colors.secondarySurface else colors.warningContainer
                     )
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -936,22 +1298,26 @@ fun EWalletSettingsSheet(
             }
 
             if (!isNotificationListenerEnabled) {
-                LiquidGlassButton(
+                Button(
                     onClick = onOpenSystemNotificationAccess,
-                    backdrop = null,
-                    isPrimary = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary
+                    )
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.NotificationsActive,
                         contentDescription = null,
-                        tint = colors.onPrimary,
                         modifier = Modifier.size(18.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Buka Pengaturan Izin Notifikasi",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.onPrimary
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
             }
@@ -960,9 +1326,9 @@ fun EWalletSettingsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.glassSurfaceFallback)
-                    .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.secondarySurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
                     .clickable {
                         val next = !enabled
                         enabled = next
@@ -1000,16 +1366,19 @@ fun EWalletSettingsSheet(
 
             Text(
                 text = "APLIKASI YANG DIPANTAU",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp
+                ),
                 color = colors.textSecondary
             )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.glassSurfaceFallback)
-                    .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.sheetSurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
             ) {
                 SUPPORTED_EWALLET_BRANDS.forEachIndexed { index, brand ->
                     val isChecked = brand.packages.any { it in selectedPackages }
@@ -1061,7 +1430,7 @@ fun EWalletSettingsSheet(
                         )
                     }
                     if (index < SUPPORTED_EWALLET_BRANDS.lastIndex) {
-                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.7.dp)
+                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.75.dp)
                     }
                 }
             }
@@ -1092,24 +1461,28 @@ fun EWalletSettingsSheet(
                     )
                 }
 
-                LiquidGlassButton(
+                Button(
                     onClick = {
                         onUpdateSettings(enabled, selectedPackages)
                         onDismiss()
                     },
-                    backdrop = null,
-                    isPrimary = true,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary
+                    )
                 ) {
                     Text(
                         text = "Selesai",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.onPrimary
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -1153,11 +1526,9 @@ fun DriveSyncGuideSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        if (!connectedEmail.isNullOrBlank()) colors.incomeContainer else colors.glassSurfaceFallback
-                    )
-                    .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.secondarySurface)
+                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1177,14 +1548,14 @@ fun DriveSyncGuideSheet(
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.textPrimary
                         )
-                        Text(
-                            text = driveMeta.lastSyncedEpochMs?.let { epoch ->
+                        val syncSubtitle = remember(driveMeta.lastSyncedEpochMs) {
+                            driveMeta.lastSyncedEpochMs?.let { epoch ->
                                 val zoned = Instant.ofEpochMilli(epoch).atZone(ZoneId.systemDefault())
-                                val formatted = zoned.format(
-                                    DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
-                                )
-                                "Sinkronisasi terakhir: $formatted"
-                            } ?: "Arsip: saku_v2_sync.zip (appDataFolder)",
+                                "Sinkronisasi terakhir: ${zoned.format(DriveSyncTimestampFormatter)}"
+                            } ?: "Arsip: saku_v2_sync.zip (appDataFolder)"
+                        }
+                        Text(
+                            text = syncSubtitle,
                             style = MaterialTheme.typography.bodySmall.tabularNums,
                             color = colors.textSecondary
                         )
@@ -1192,25 +1563,29 @@ fun DriveSyncGuideSheet(
                 }
 
                 if (connectedEmail.isNullOrBlank()) {
-                    LiquidGlassButton(
+                    Button(
                         onClick = {
                             onStartGoogleSignIn()
                             onDismiss()
                         },
-                        backdrop = null,
-                        isPrimary = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        )
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CloudUpload,
                             contentDescription = null,
-                            tint = colors.onPrimary,
                             modifier = Modifier.size(18.dp)
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Hubungkan Akun Google",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.onPrimary
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
                 } else {
@@ -1218,25 +1593,29 @@ fun DriveSyncGuideSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        LiquidGlassButton(
+                        Button(
                             onClick = {
                                 onSyncUpload()
                                 onDismiss()
                             },
-                            backdrop = null,
-                            isPrimary = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            )
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CloudUpload,
                                 contentDescription = null,
-                                tint = colors.onPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Upload Sync",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onPrimary
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
                         LiquidGlassButton(
@@ -1288,7 +1667,10 @@ fun DriveSyncGuideSheet(
             // OAuth Setup Guide Steps
             Text(
                 text = "PANDUAN KONFIGURASI OAUTH",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp
+                ),
                 color = colors.textSecondary
             )
 
@@ -1321,7 +1703,7 @@ fun DriveSyncGuideSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -1336,9 +1718,9 @@ private fun GuideStepCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.glassSurfaceFallback)
-            .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.sheetSurface)
+            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(14.dp))
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
@@ -1347,7 +1729,8 @@ private fun GuideStepCard(
             modifier = Modifier
                 .size(26.dp)
                 .clip(CircleShape)
-                .background(colors.primaryContainer),
+                .background(colors.primaryContainer)
+                .border(1.dp, colors.primaryBorder, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(

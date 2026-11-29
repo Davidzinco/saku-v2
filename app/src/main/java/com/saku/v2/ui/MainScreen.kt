@@ -42,8 +42,6 @@ import com.saku.v2.ui.screens.BerandaScreen
 import com.saku.v2.ui.screens.NabungScreen
 import com.saku.v2.ui.screens.PengaturanScreen
 import com.saku.v2.ui.screens.TransaksiScreen
-import com.saku.v2.ui.sheets.AccountsManagementSheet
-import com.saku.v2.ui.sheets.CategoriesManagementSheet
 import com.saku.v2.ui.sheets.DriveSyncGuideSheet
 import com.saku.v2.ui.sheets.EWalletSettingsSheet
 import com.saku.v2.ui.sheets.MonthlyBudgetSheet
@@ -51,6 +49,7 @@ import com.saku.v2.ui.sheets.SavingsGoalFormSheet
 import com.saku.v2.ui.sheets.SavingsTransferSheet
 import com.saku.v2.ui.sheets.TransactionDetailSheet
 import com.saku.v2.ui.sheets.TransactionFormSheet
+import com.saku.v2.ui.sheets.WalletAndCategoryManagementSheet
 import com.saku.v2.ui.theme.SakuTheme
 import kotlinx.coroutines.launch
 
@@ -89,8 +88,7 @@ fun MainScreen(
     var editingGoal by remember { mutableStateOf<SavingsGoal?>(null) }
     var transferRequest by remember { mutableStateOf<Pair<SavingsGoal, Boolean>?>(null) }
 
-    var showAccountsSheet by remember { mutableStateOf(false) }
-    var showCategoriesSheet by remember { mutableStateOf(false) }
+    var managementSheetTab by remember { mutableStateOf<Int?>(null) }
     var showBudgetSheet by remember { mutableStateOf(false) }
     var showEWalletSheet by remember { mutableStateOf(false) }
     var showDriveGuideSheet by remember { mutableStateOf(false) }
@@ -107,8 +105,7 @@ fun MainScreen(
     LaunchedEffect(externalOpenQuickAddToken) {
         if (externalOpenQuickAddToken > lastHandledQuickAddToken) {
             lastHandledQuickAddToken = externalOpenQuickAddToken
-            showAccountsSheet = false
-            showCategoriesSheet = false
+            managementSheetTab = null
             showBudgetSheet = false
             showEWalletSheet = false
             showDriveGuideSheet = false
@@ -137,6 +134,87 @@ fun MainScreen(
         )
     }
 
+    val onOpenNewTransaction = remember {
+        { type: TransactionType ->
+            txFormRequest = TransactionFormRequest(initialType = type)
+        }
+    }
+    val onOpenQuickLogForm = remember {
+        { log: PendingQuickLog ->
+            txFormRequest = TransactionFormRequest(
+                initialType = log.type,
+                quickLog = log
+            )
+        }
+    }
+    val onOpenTransactionDetail = remember {
+        { tx: Transaction -> detailTransaction = tx }
+    }
+    val onNavigateToTransaksi = remember(coroutineScope, pagerState) {
+        {
+            coroutineScope.launch { pagerState.animateScrollToPage(1) }
+            Unit
+        }
+    }
+    val onNavigateToNabung = remember(coroutineScope, pagerState) {
+        {
+            coroutineScope.launch { pagerState.animateScrollToPage(2) }
+            Unit
+        }
+    }
+    val onNavigateToPengaturan = remember(coroutineScope, pagerState) {
+        {
+            coroutineScope.launch { pagerState.animateScrollToPage(3) }
+            Unit
+        }
+    }
+    val onOpenCreateGoal = remember {
+        {
+            editingGoal = null
+            showGoalForm = true
+        }
+    }
+    val onOpenEditGoal = remember {
+        { goal: SavingsGoal ->
+            editingGoal = goal
+            showGoalForm = true
+        }
+    }
+    val onOpenDeposit = remember {
+        { goal: SavingsGoal -> transferRequest = goal to true }
+    }
+    val onOpenWithdraw = remember {
+        { goal: SavingsGoal -> transferRequest = goal to false }
+    }
+    val onDeleteGoal = remember(viewModel) {
+        { goal: SavingsGoal -> viewModel.deleteSavingsGoal(goal.id) }
+    }
+    val onOpenAccountsManagement = remember { { managementSheetTab = 0 } }
+    val onOpenCategoriesManagement = remember { { managementSheetTab = 1 } }
+    val onOpenBudgetSettings = remember { { showBudgetSheet = true } }
+    val onOpenEWalletSettings = remember { { showEWalletSheet = true } }
+    val onOpenDriveGuide = remember { { showDriveGuideSheet = true } }
+    val isDriveConnected = !state.driveSyncMeta.connectedEmail.isNullOrBlank()
+    val onConnectOrUploadDrive = remember(isDriveConnected, onConnectGoogleDrive, viewModel) {
+        {
+            if (!isDriveConnected) {
+                onConnectGoogleDrive()
+            } else {
+                viewModel.syncUploadDrive()
+            }
+        }
+    }
+    val onToggleEWalletEnabled = remember(isNotificationListenerEnabled, onOpenNotificationAccessSettings, viewModel) {
+        { enabled: Boolean ->
+            if (enabled && !isNotificationListenerEnabled) {
+                onOpenNotificationAccessSettings()
+            }
+            viewModel.updateEWalletSettings(enabled = enabled)
+        }
+    }
+
+    val isInitialLoading = state.categories.isEmpty() && state.accounts.isEmpty() && state.transactions.isEmpty()
+
     Box(modifier = Modifier.fillMaxSize()) {
         // Layer 1 + 2: Ambient aurora + HorizontalPager captured in shellBackdrop
         Box(
@@ -145,99 +223,68 @@ fun MainScreen(
                 .layerBackdrop(shellBackdrop)
         ) {
             AuroraBackground(backdrop = canvasBackdrop) {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    beyondViewportPageCount = 1
-                ) { page ->
-                    when (page) {
-                        0 -> BerandaScreen(
-                            state = state,
-                            pendingQuickLog = pendingQuickLog,
-                            mediaManager = viewModel.mediaManager,
-                            onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
-                            onOpenNewTransaction = { type ->
-                                txFormRequest = TransactionFormRequest(initialType = type)
-                            },
-                            onOpenQuickLogForm = { log ->
-                                txFormRequest = TransactionFormRequest(
-                                    initialType = log.type,
-                                    quickLog = log
-                                )
-                            },
-                            onDismissQuickLog = viewModel::dismissQuickLog,
-                            onOpenTransactionDetail = { tx ->
-                                detailTransaction = tx
-                            },
-                            onNavigateToTransaksi = {
-                                coroutineScope.launch { pagerState.animateScrollToPage(1) }
-                            },
-                            onNavigateToNabung = {
-                                coroutineScope.launch { pagerState.animateScrollToPage(2) }
-                            },
-                            onNavigateToPengaturan = {
-                                coroutineScope.launch { pagerState.animateScrollToPage(3) }
-                            }
-                        )
+                if (isInitialLoading) {
+                    Box(modifier = Modifier.fillMaxSize())
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        beyondViewportPageCount = 0
+                    ) { page ->
+                        when (page) {
+                            0 -> BerandaScreen(
+                                state = state,
+                                pendingQuickLog = pendingQuickLog,
+                                mediaManager = viewModel.mediaManager,
+                                onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
+                                onOpenNewTransaction = onOpenNewTransaction,
+                                onOpenQuickLogForm = onOpenQuickLogForm,
+                                onDismissQuickLog = viewModel::dismissQuickLog,
+                                onOpenTransactionDetail = onOpenTransactionDetail,
+                                onNavigateToTransaksi = onNavigateToTransaksi,
+                                onNavigateToNabung = onNavigateToNabung,
+                                onNavigateToPengaturan = onNavigateToPengaturan
+                            )
 
-                        1 -> TransaksiScreen(
-                            state = state,
-                            mediaManager = viewModel.mediaManager,
-                            onOpenNewTransaction = { type ->
-                                txFormRequest = TransactionFormRequest(initialType = type)
-                            },
-                            onOpenTransactionDetail = { tx ->
-                                detailTransaction = tx
-                            }
-                        )
+                            1 -> TransaksiScreen(
+                                state = state,
+                                mediaManager = viewModel.mediaManager,
+                                onOpenNewTransaction = onOpenNewTransaction,
+                                onOpenTransactionDetail = onOpenTransactionDetail
+                            )
 
-                        2 -> NabungScreen(
-                            state = state,
-                            mediaManager = viewModel.mediaManager,
-                            onOpenCreateGoal = {
-                                editingGoal = null
-                                showGoalForm = true
-                            },
-                            onOpenEditGoal = { goal ->
-                                editingGoal = goal
-                                showGoalForm = true
-                            },
-                            onOpenDeposit = { goal ->
-                                transferRequest = goal to true
-                            },
-                            onOpenWithdraw = { goal ->
-                                transferRequest = goal to false
-                            },
-                            onDeleteGoal = { goal ->
-                                viewModel.deleteSavingsGoal(goal.id)
-                            }
-                        )
+                            2 -> NabungScreen(
+                                state = state,
+                                mediaManager = viewModel.mediaManager,
+                                onOpenCreateGoal = onOpenCreateGoal,
+                                onOpenEditGoal = onOpenEditGoal,
+                                onOpenDeposit = onOpenDeposit,
+                                onOpenWithdraw = onOpenWithdraw,
+                                onDeleteGoal = onDeleteGoal
+                            )
 
-                        3 -> PengaturanScreen(
-                            state = state,
-                            syncInProgress = syncInProgress,
-                            isNotificationListenerEnabled = isNotificationListenerEnabled,
-                            onSelectThemeMode = viewModel::updateThemeMode,
-                            onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
-                            onOpenAccountsManagement = { showAccountsSheet = true },
-                            onOpenCategoriesManagement = { showCategoriesSheet = true },
-                            onOpenBudgetSettings = { showBudgetSheet = true },
-                            onOpenEWalletSettings = { showEWalletSheet = true },
-                            onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
-                            onTriggerDemoQuickLog = viewModel::triggerDemoQuickLog,
-                            onExportZip = onExportZip,
-                            onImportZip = onImportZip,
-                            onConnectOrUploadDrive = {
-                                if (state.driveSyncMeta.connectedEmail.isNullOrBlank()) {
-                                    onConnectGoogleDrive()
-                                } else {
-                                    viewModel.syncUploadDrive()
-                                }
-                            },
-                            onDownloadDrive = viewModel::syncDownloadDrive,
-                            onDisconnectDrive = viewModel::disconnectDrive,
-                            onOpenDriveGuide = { showDriveGuideSheet = true }
-                        )
+                            3 -> PengaturanScreen(
+                                state = state,
+                                syncInProgress = syncInProgress,
+                                isNotificationListenerEnabled = isNotificationListenerEnabled,
+                                onSelectThemeMode = viewModel::updateThemeMode,
+                                onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
+                                onOpenAccountsManagement = onOpenAccountsManagement,
+                                onOpenCategoriesManagement = onOpenCategoriesManagement,
+                                onOpenBudgetSettings = onOpenBudgetSettings,
+                                onOpenEWalletSettings = onOpenEWalletSettings,
+                                onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
+                                onTriggerDemoQuickLog = viewModel::triggerDemoQuickLog,
+                                onExportZip = onExportZip,
+                                onImportZip = onImportZip,
+                                onConnectOrUploadDrive = onConnectOrUploadDrive,
+                                onDownloadDrive = viewModel::syncDownloadDrive,
+                                onDisconnectDrive = viewModel::disconnectDrive,
+                                onOpenDriveGuide = onOpenDriveGuide,
+                                onToggleEWalletEnabled = onToggleEWalletEnabled,
+                                onSelectAccentColor = viewModel::updateAccentColor
+                            )
+                        }
                     }
                 }
             }
@@ -385,8 +432,8 @@ fun MainScreen(
             goal = goal,
             isDeposit = isDeposit,
             state = state,
-            onConfirm = { goalId, amount, accountId, note ->
-                if (isDeposit) {
+            onConfirm = { goalId, amount, accountId, note, confirmedIsDeposit ->
+                if (confirmedIsDeposit) {
                     viewModel.depositToSavings(
                         goalId = goalId,
                         amount = amount,
@@ -407,22 +454,16 @@ fun MainScreen(
         )
     }
 
-    if (showAccountsSheet) {
-        AccountsManagementSheet(
+    managementSheetTab?.let { initialTab ->
+        WalletAndCategoryManagementSheet(
             state = state,
+            initialTab = initialTab,
             onAddAccount = viewModel::addAccount,
             onUpdateAccount = viewModel::updateAccount,
             onArchiveAccount = viewModel::archiveAccount,
-            onDismiss = { showAccountsSheet = false }
-        )
-    }
-
-    if (showCategoriesSheet) {
-        CategoriesManagementSheet(
-            state = state,
             onAddCategory = viewModel::addCategory,
             onDeleteCategory = viewModel::deleteCategory,
-            onDismiss = { showCategoriesSheet = false }
+            onDismiss = { managementSheetTab = null }
         )
     }
 

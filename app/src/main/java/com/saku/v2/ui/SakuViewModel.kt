@@ -372,6 +372,16 @@ class SakuViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateAccentColor(colorHex: Long) {
+        viewModelScope.launch {
+            store.mutateState { current ->
+                current.copy(
+                    preferences = current.preferences.copy(accentColorHex = colorHex)
+                )
+            }
+        }
+    }
+
     fun togglePrivacyBlur() {
         viewModelScope.launch {
             store.mutateState { current ->

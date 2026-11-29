@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -24,6 +25,7 @@ object SakuTheme {
 @Composable
 fun SakuTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accentColorHex: Long = 0xFF2563EBL,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -32,8 +34,12 @@ fun SakuTheme(
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
-    val sakuColors = if (darkTheme) DarkSakuColors else LightSakuColors
-    val materialScheme = if (darkTheme) SakuDarkMaterialScheme else SakuLightMaterialScheme
+    val sakuColors = remember(darkTheme, accentColorHex) {
+        sakuColorsFor(isDark = darkTheme, accentColorHex = accentColorHex)
+    }
+    val materialScheme = remember(sakuColors) {
+        sakuMaterialSchemeFor(sakuColors)
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
