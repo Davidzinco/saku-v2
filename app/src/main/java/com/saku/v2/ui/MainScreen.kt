@@ -1,5 +1,8 @@
 package com.saku.v2.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +43,7 @@ import com.saku.v2.ui.liquidglass.LiquidGlassBottomBar
 import com.saku.v2.ui.liquidglass.SakuBottomTabItem
 import com.saku.v2.ui.screens.BerandaScreen
 import com.saku.v2.ui.screens.NabungScreen
+import com.saku.v2.ui.screens.OnboardingScreen
 import com.saku.v2.ui.screens.PengaturanScreen
 import com.saku.v2.ui.screens.TransaksiScreen
 import com.saku.v2.ui.sheets.DriveSyncGuideSheet
@@ -71,6 +75,7 @@ fun MainScreen(
 ) {
     val colors = SakuTheme.colors
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isLoaded by viewModel.isLoaded.collectAsStateWithLifecycle()
     val pendingQuickLog by viewModel.pendingQuickLog.collectAsStateWithLifecycle()
     val syncInProgress by viewModel.syncInProgress.collectAsStateWithLifecycle()
 
@@ -213,119 +218,143 @@ fun MainScreen(
         }
     }
 
-    val isInitialLoading = state.categories.isEmpty() && state.accounts.isEmpty() && state.transactions.isEmpty()
+    val isInitialLoading = !isLoaded || (state.categories.isEmpty() && state.accounts.isEmpty() && state.transactions.isEmpty())
+    val showOnboarding = isLoaded && !state.preferences.hasCompletedOnboarding
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1 + 2: Ambient aurora + HorizontalPager captured in shellBackdrop
+    if (!isLoaded) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(shellBackdrop)
-        ) {
-            AuroraBackground(backdrop = canvasBackdrop) {
-                if (isInitialLoading) {
-                    Box(modifier = Modifier.fillMaxSize())
-                } else {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize(),
-                        beyondViewportPageCount = 0
-                    ) { page ->
-                        when (page) {
-                            0 -> BerandaScreen(
-                                state = state,
-                                pendingQuickLog = pendingQuickLog,
-                                mediaManager = viewModel.mediaManager,
-                                onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
-                                onOpenNewTransaction = onOpenNewTransaction,
-                                onOpenQuickLogForm = onOpenQuickLogForm,
-                                onDismissQuickLog = viewModel::dismissQuickLog,
-                                onOpenTransactionDetail = onOpenTransactionDetail,
-                                onNavigateToTransaksi = onNavigateToTransaksi,
-                                onNavigateToNabung = onNavigateToNabung,
-                                onNavigateToPengaturan = onNavigateToPengaturan
-                            )
+                .background(colors.canvasGradientStart)
+        )
+    } else {
+        Crossfade(
+            targetState = showOnboarding,
+            animationSpec = tween(durationMillis = 240),
+            label = "onboardingGate"
+        ) { onboardingActive ->
+            if (onboardingActive) {
+                OnboardingScreen(
+                    onFinish = viewModel::completeOnboarding,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Layer 1 + 2: Ambient aurora + HorizontalPager captured in shellBackdrop
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .layerBackdrop(shellBackdrop)
+                    ) {
+                        AuroraBackground(backdrop = canvasBackdrop) {
+                            if (isInitialLoading) {
+                                Box(modifier = Modifier.fillMaxSize())
+                            } else {
+                                HorizontalPager(
+                                    state = pagerState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    beyondViewportPageCount = 0
+                                ) { page ->
+                                    when (page) {
+                                        0 -> BerandaScreen(
+                                            state = state,
+                                            pendingQuickLog = pendingQuickLog,
+                                            mediaManager = viewModel.mediaManager,
+                                            onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
+                                            onOpenNewTransaction = onOpenNewTransaction,
+                                            onOpenQuickLogForm = onOpenQuickLogForm,
+                                            onDismissQuickLog = viewModel::dismissQuickLog,
+                                            onOpenTransactionDetail = onOpenTransactionDetail,
+                                            onNavigateToTransaksi = onNavigateToTransaksi,
+                                            onNavigateToNabung = onNavigateToNabung,
+                                            onNavigateToPengaturan = onNavigateToPengaturan
+                                        )
 
-                            1 -> TransaksiScreen(
-                                state = state,
-                                mediaManager = viewModel.mediaManager,
-                                onOpenNewTransaction = onOpenNewTransaction,
-                                onOpenTransactionDetail = onOpenTransactionDetail
-                            )
+                                        1 -> TransaksiScreen(
+                                            state = state,
+                                            mediaManager = viewModel.mediaManager,
+                                            onOpenNewTransaction = onOpenNewTransaction,
+                                            onOpenTransactionDetail = onOpenTransactionDetail
+                                        )
 
-                            2 -> NabungScreen(
-                                state = state,
-                                mediaManager = viewModel.mediaManager,
-                                onOpenCreateGoal = onOpenCreateGoal,
-                                onOpenEditGoal = onOpenEditGoal,
-                                onOpenDeposit = onOpenDeposit,
-                                onOpenWithdraw = onOpenWithdraw,
-                                onDeleteGoal = onDeleteGoal
-                            )
+                                        2 -> NabungScreen(
+                                            state = state,
+                                            mediaManager = viewModel.mediaManager,
+                                            onOpenCreateGoal = onOpenCreateGoal,
+                                            onOpenEditGoal = onOpenEditGoal,
+                                            onOpenDeposit = onOpenDeposit,
+                                            onOpenWithdraw = onOpenWithdraw,
+                                            onDeleteGoal = onDeleteGoal
+                                        )
 
-                            3 -> PengaturanScreen(
-                                state = state,
-                                syncInProgress = syncInProgress,
-                                isNotificationListenerEnabled = isNotificationListenerEnabled,
-                                onSelectThemeMode = viewModel::updateThemeMode,
-                                onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
-                                onOpenAccountsManagement = onOpenAccountsManagement,
-                                onOpenCategoriesManagement = onOpenCategoriesManagement,
-                                onOpenBudgetSettings = onOpenBudgetSettings,
-                                onOpenEWalletSettings = onOpenEWalletSettings,
-                                onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
-                                onTriggerDemoQuickLog = viewModel::triggerDemoQuickLog,
-                                onExportZip = onExportZip,
-                                onImportZip = onImportZip,
-                                onConnectOrUploadDrive = onConnectOrUploadDrive,
-                                onDownloadDrive = viewModel::syncDownloadDrive,
-                                onDisconnectDrive = viewModel::disconnectDrive,
-                                onOpenDriveGuide = onOpenDriveGuide,
-                                onToggleEWalletEnabled = onToggleEWalletEnabled,
-                                onSelectAccentColor = viewModel::updateAccentColor
-                            )
+                                        3 -> PengaturanScreen(
+                                            state = state,
+                                            syncInProgress = syncInProgress,
+                                            isNotificationListenerEnabled = isNotificationListenerEnabled,
+                                            onSelectThemeMode = viewModel::updateThemeMode,
+                                            onTogglePrivacyBlur = viewModel::togglePrivacyBlur,
+                                            onOpenAccountsManagement = onOpenAccountsManagement,
+                                            onOpenCategoriesManagement = onOpenCategoriesManagement,
+                                            onOpenBudgetSettings = onOpenBudgetSettings,
+                                            onOpenEWalletSettings = onOpenEWalletSettings,
+                                            onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
+                                            onTriggerDemoQuickLog = viewModel::triggerDemoQuickLog,
+                                            onExportZip = onExportZip,
+                                            onImportZip = onImportZip,
+                                            onConnectOrUploadDrive = onConnectOrUploadDrive,
+                                            onDownloadDrive = viewModel::syncDownloadDrive,
+                                            onDisconnectDrive = viewModel::disconnectDrive,
+                                            onOpenDriveGuide = onOpenDriveGuide,
+                                            onToggleEWalletEnabled = onToggleEWalletEnabled,
+                                            onSelectAccentColor = viewModel::updateAccentColor,
+                                            onReplayOnboarding = viewModel::replayOnboarding
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+
+                    // Floating Snackbar above the dock (kept outside shellBackdrop)
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(start = 20.dp, end = 20.dp, bottom = 92.dp)
+                    ) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = colors.sheetSurface,
+                            contentColor = colors.textPrimary,
+                            actionColor = colors.primary,
+                            modifier = Modifier.border(
+                                width = 0.75.dp,
+                                color = colors.cardBorderSubtle,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                        )
+                    }
+
+                    // Layer 3: Floating Glass Dock outside shellBackdrop so it refracts scrolling pages cleanly
+                    LiquidGlassBottomBar(
+                        pagerState = pagerState,
+                        tabs = tabs,
+                        backdrop = shellBackdrop,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                    )
                 }
             }
         }
-
-        // Floating Snackbar above the dock (kept outside shellBackdrop)
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 92.dp)
-        ) { data ->
-            Snackbar(
-                snackbarData = data,
-                shape = RoundedCornerShape(16.dp),
-                containerColor = colors.sheetSurface,
-                contentColor = colors.textPrimary,
-                actionColor = colors.primary,
-                modifier = Modifier.border(
-                    width = 0.75.dp,
-                    color = colors.cardBorderSubtle,
-                    shape = RoundedCornerShape(16.dp)
-                )
-            )
-        }
-
-        // Layer 3: Floating Glass Dock outside shellBackdrop so it refracts scrolling pages cleanly
-        LiquidGlassBottomBar(
-            pagerState = pagerState,
-            tabs = tabs,
-            backdrop = shellBackdrop,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        )
     }
 
-    // Active Sheets
-    txFormRequest?.let { request ->
+    // Active Sheets (suppressed while onboarding walkthrough is visible)
+    if (!showOnboarding) {
+        txFormRequest?.let { request ->
         TransactionFormSheet(
             state = state,
             mediaManager = viewModel.mediaManager,
@@ -489,14 +518,15 @@ fun MainScreen(
         )
     }
 
-    if (showDriveGuideSheet) {
-        DriveSyncGuideSheet(
-            driveMeta = state.driveSyncMeta,
-            onStartGoogleSignIn = onConnectGoogleDrive,
-            onSyncUpload = viewModel::syncUploadDrive,
-            onSyncDownload = viewModel::syncDownloadDrive,
-            onDisconnect = viewModel::disconnectDrive,
-            onDismiss = { showDriveGuideSheet = false }
-        )
+        if (showDriveGuideSheet) {
+            DriveSyncGuideSheet(
+                driveMeta = state.driveSyncMeta,
+                onStartGoogleSignIn = onConnectGoogleDrive,
+                onSyncUpload = viewModel::syncUploadDrive,
+                onSyncDownload = viewModel::syncDownloadDrive,
+                onDisconnect = viewModel::disconnectDrive,
+                onDismiss = { showDriveGuideSheet = false }
+            )
+        }
     }
 }

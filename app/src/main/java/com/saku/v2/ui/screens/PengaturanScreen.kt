@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
@@ -98,6 +99,7 @@ fun PengaturanScreen(
     onOpenDriveGuide: () -> Unit,
     onToggleEWalletEnabled: (Boolean) -> Unit = {},
     onSelectAccentColor: (Long) -> Unit = {},
+    onReplayOnboarding: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     @Suppress("UNUSED_VARIABLE")
@@ -668,6 +670,23 @@ fun PengaturanScreen(
                         )
                     }
                 }
+            }
+        }
+
+        item(key = "guide", contentType = "card") {
+            LiquidGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                SectionEyebrow("PANDUAN & PENGENALAN")
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    tileColor = TileCobalt,
+                    title = "Pengenalan Fitur Saku V2",
+                    subtitle = "Lihat ulang panduan singkat fitur utama",
+                    onClick = onReplayOnboarding
+                )
             }
         }
 

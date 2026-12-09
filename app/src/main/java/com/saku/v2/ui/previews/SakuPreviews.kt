@@ -36,6 +36,7 @@ import com.saku.v2.ui.liquidglass.LiquidGlassBottomBar
 import com.saku.v2.ui.liquidglass.SakuBottomTabItem
 import com.saku.v2.ui.screens.BerandaScreen
 import com.saku.v2.ui.screens.NabungScreen
+import com.saku.v2.ui.screens.OnboardingScreen
 import com.saku.v2.ui.screens.PengaturanScreen
 import com.saku.v2.ui.screens.TransaksiScreen
 import com.saku.v2.ui.theme.SakuTheme
@@ -503,7 +504,24 @@ fun PengaturanLightPreview() {
             onDisconnectDrive = {},
             onOpenDriveGuide = {},
             onToggleEWalletEnabled = {},
-            onSelectAccentColor = {}
+            onSelectAccentColor = {},
+            onReplayOnboarding = {}
         )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+fun OnboardingLightPreview() {
+    SakuTheme(themeMode = ThemeMode.LIGHT) {
+        OnboardingScreen(onFinish = {})
+    }
+}
+
+@Preview(showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+fun OnboardingDarkPreview() {
+    SakuTheme(themeMode = ThemeMode.DARK) {
+        OnboardingScreen(onFinish = {})
     }
 }

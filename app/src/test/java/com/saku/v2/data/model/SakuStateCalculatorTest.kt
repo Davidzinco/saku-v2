@@ -209,5 +209,13 @@ class SakuStateCalculatorTest {
         assertEquals(0xFF2563EBL, decoded.accentColorHex)
         assertTrue(decoded.privacyBlur)
         assertEquals(6_000_000L, decoded.monthlyBudget)
+        assertEquals(false, decoded.hasCompletedOnboarding)
+
+        val completedJson = json.encodeToString(
+            AppPreferences.serializer(),
+            decoded.copy(hasCompletedOnboarding = true)
+        )
+        val roundTripped = json.decodeFromString(AppPreferences.serializer(), completedJson)
+        assertTrue(roundTripped.hasCompletedOnboarding)
     }
 }

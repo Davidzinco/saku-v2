@@ -111,7 +111,8 @@ data class AppPreferences(
     val privacyBlur: Boolean = false,
     val monthlyBudget: Long = 5_000_000L,
     val eWalletListenerEnabled: Boolean = false,
-    val enabledEWalletPackages: Set<String> = DEFAULT_EWALLET_PACKAGES
+    val enabledEWalletPackages: Set<String> = DEFAULT_EWALLET_PACKAGES,
+    val hasCompletedOnboarding: Boolean = false
 )
 
 @Immutable

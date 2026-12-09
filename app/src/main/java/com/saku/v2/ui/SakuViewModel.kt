@@ -42,6 +42,7 @@ class SakuViewModel(application: Application) : AndroidViewModel(application) {
 
     val mediaManager: MediaManagerContract get() = app.mediaManager
     val state: StateFlow<SakuAppState> get() = store.state
+    val isLoaded: StateFlow<Boolean> get() = store.isLoaded
     val pendingQuickLog: StateFlow<PendingQuickLog?> = QuickLogEventBus.pending
 
     private val _uiMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -377,6 +378,30 @@ class SakuViewModel(application: Application) : AndroidViewModel(application) {
             store.mutateState { current ->
                 current.copy(
                     preferences = current.preferences.copy(accentColorHex = colorHex)
+                )
+            }
+        }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            store.mutateState { current ->
+                if (current.preferences.hasCompletedOnboarding) {
+                    current
+                } else {
+                    current.copy(
+                        preferences = current.preferences.copy(hasCompletedOnboarding = true)
+                    )
+                }
+            }
+        }
+    }
+
+    fun replayOnboarding() {
+        viewModelScope.launch {
+            store.mutateState { current ->
+                current.copy(
+                    preferences = current.preferences.copy(hasCompletedOnboarding = false)
                 )
             }
         }
